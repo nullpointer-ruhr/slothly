@@ -26,7 +26,9 @@ unverändert, damit Verläufe über Zyklen hinweg stimmen.
 ## Trainingsdaten
 
 `workout_logs` speichert je Einheit genau das JSON, das die Oberfläche schreibt
-(`ex.<Label>.sets[] = {kg, r, rpe, d}`, Aufwärmhaken, Notizen, Feedback). Das hält Oberfläche
+(`ex.<Label>.sets[] = {kg, r, rpe, d, fail}`, `ex.<Label>.skip = {reason, open}`, Aufwärmhaken,
+Notizen, Feedback). `fail` markiert einen nicht geschafften Satz (#6), `skip` den Grund für offene
+Sätze beim Beenden oder Abbrechen (`zeit`, `kraft`, `schmerz`, `bewusst`, #7). Das hält Oberfläche
 und Backend einfach und macht Offline-Betrieb trivial (ein Dokument, neuere Fassung gewinnt).
 
 Ausgewertet wird trotzdem per SQL über die View `set_logs` (ein Satz pro Zeile):
@@ -37,6 +39,8 @@ SELECT week, set_nr, kg::numeric, reps, rpe
  WHERE email = 'dirk@…' AND exercise = 'Hip Thrust, Langhantel'
  ORDER BY week, set_nr;
 ```
+
+Dazu `set_logs.failed` und die View `skipped_logs` (eine Zeile je offener Übung mit Grund).
 
 ## Später (wenn Bedarf da ist)
 
