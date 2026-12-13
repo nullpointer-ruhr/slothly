@@ -126,14 +126,14 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
 .chip.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .sr.done input{border-color:color-mix(in srgb,var(--done) 45%,var(--line))}
-.note{width:100%;min-height:38px;border:1px dashed var(--line);border-radius:9px;background:transparent;padding:8px 10px;font-size:14px;resize:vertical}
+.note{width:100%;min-height:38px;border:1px dashed var(--line);border-radius:9px;background:transparent;padding:8px 10px;font-size:16px;resize:vertical}
 .ss{display:block;font-size:12px;color:var(--muted);letter-spacing:.04em;padding:10px 14px 0;text-transform:uppercase;font-weight:600}
 .hint{font-size:14px;color:var(--muted);padding:12px 14px;margin:0;display:grid;gap:6px}
 .fb{display:grid;gap:12px;padding:10px 14px 14px}
 .fb .row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .fb label{display:grid;gap:4px;font-size:12px;color:var(--muted);min-width:0}
 .fb input{height:44px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);padding:0 10px;font-size:17px;width:100%;min-width:0;font-variant-numeric:tabular-nums}
-.fb textarea{min-height:64px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);padding:8px 10px;font-size:15px;resize:vertical;width:100%}
+.fb textarea{min-height:64px;border:1px solid var(--line);border-radius:9px;background:var(--surface2);padding:8px 10px;font-size:16px;resize:vertical;width:100%}
 .form5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
 .form5 button{height:44px;border-radius:9px;border:1px solid var(--line);background:var(--surface2);font-family:var(--f-display);font-size:20px;font-weight:600;cursor:pointer}
 .form5 button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -242,6 +242,9 @@ th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;le
 /* ---------- Uhr: Leiste (#7/#9) ---------- */
 .timer{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--ink);color:var(--surface);padding-bottom:env(safe-area-inset-bottom,0px);box-shadow:0 -2px 12px rgba(0,0,0,.2)}
 body.kb .timer{bottom:auto;top:0;padding-bottom:0;padding-top:env(safe-area-inset-top,0px)}
+/* #9: Bei offener Tastatur scrollt die Kopfzeile mit weg. Sie belegt sonst die Hälfte des sichtbaren Bereichs,
+   und WebKit scrollt das Feld unter den sticky Header und korrigiert dann nach. Der Inhalt verschiebt sich dabei nicht. */
+body.kb header{position:static}
 .timer .wrap{display:flex;align-items:center;gap:10px;padding-block:8px}
 .timer .t{font-family:var(--f-display);font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1;min-width:78px;cursor:pointer}
 .timer .l{flex:1;min-width:0;display:grid;font-size:13px;line-height:1.25;cursor:pointer}
@@ -251,7 +254,7 @@ body.kb .timer{bottom:auto;top:0;padding-bottom:0;padding-top:env(safe-area-inse
 .timer .tbs button{border:1px solid color-mix(in srgb,var(--surface) 35%,transparent);background:transparent;color:var(--surface);border-radius:9px;height:40px;padding:0 10px;cursor:pointer;font-weight:600;font-size:14px}
 .timer.over{background:var(--done)}
 .timer.next{background:color-mix(in srgb,var(--ink) 80%,var(--accent))}
-.timer .tb{position:absolute;left:0;top:0;height:3px;background:var(--accent)}
+.timer .tb{position:absolute;left:0;top:0;height:3px;width:100%;transform-origin:0 0;transform:scaleX(0);background:var(--accent)}
 .timer.over .tb{background:#fff}
 /* ---------- Uhr: Fenster (#9) ---------- */
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:29}
@@ -423,6 +426,13 @@ async function api(method,url,body){
   const r=await fetch(url,{method,credentials:'same-origin',headers:body?{'content-type':'application/json'}:{},body:body?JSON.stringify(body):undefined});
   if(r.status===401){location.href='/login';throw new Error('401')}
   return r}
+/* #9: DOM nur bei Änderung schreiben. Jede Änderung in fixen/sticky Elementen kann WebKit bei offener
+   Tastatur dazu bringen, das fokussierte Feld erneut in Sicht zu scrollen (Seite springt). */
+function setTxt(el,v){if(el&&el.textContent!==v)el.textContent=v}
+function setHtml(el,v){if(el&&el.dataset.h!==v){el.innerHTML=v;el.dataset.h=v}}
+function setCls(el,v){if(el&&el.className!==v)el.className=v}
+function setHid(el,v){if(el&&el.hidden!==v)el.hidden=v}
+function setBar(el,f){if(!el)return;const v='scaleX('+Math.max(0,Math.min(1,f)).toFixed(2)+')';if(el.style.transform!==v)el.style.transform=v}
 function store(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function setStatus(){const el=document.getElementById('status');
   const pend=Object.keys(ver).some(k=>ver[k]!==saved[k])||schedPend||movesPend;
@@ -495,20 +505,20 @@ function refreshNav(){
   let h='';for(let w=1;w<=NW;w++){let dots='';for(let d=0;d<ND;d++){const st=statusOf(logs[ID(w,d)]),p=progress(w,d);dots+='<i class="'+(st==='fertig'||p.tot&&p.done>=p.tot?'f':st!=='offen'||p.done?'p':'')+'"></i>'}
     h+='<button type="button" class="wk'+(S.view==='s'&&S.w===w?' on':'')+'" data-w="'+w+'">W'+w+'<small>'+fmtD(shownDate(w,0))+'</small><span class="dots">'+dots+'</span></button>'}
   h+='<button type="button" class="wk'+(S.view==='r'?' on':'')+'" data-rules="1">§<small>Regeln</small><span class="dots"></span></button>';
-  document.getElementById('weeks').innerHTML=h;
+  setHtml(document.getElementById('weeks'),h);
   let dh='';DAYS.forEach((D,d)=>{const dt=shownDate(S.w,d);
     dh+='<button type="button" class="day'+(S.view==='s'&&S.d===d?' on':'')+'" data-d="'+d+'"><b>'+wdOf(dt)+' '+fmtD(dt)+dayMark(S.w,d)+'</b><small>'+esc(D.title)+'</small></button>'});
-  document.getElementById('days').innerHTML=dh;
-  const pb=document.getElementById('pbar');if(pb){const p=progress(S.w,S.d);pb.style.width=(p.tot?p.done/p.tot*100:0)+'%';document.getElementById('plbl').textContent=p.done+' / '+p.tot+' Sätze'}}
+  setHtml(document.getElementById('days'),dh);
+  const pb=document.getElementById('pbar');if(pb){const p=progress(S.w,S.d);const wv=(p.tot?p.done/p.tot*100:0)+'%';if(pb.style.width!==wv)pb.style.width=wv;setTxt(document.getElementById('plbl'),p.done+' / '+p.tot+' Sätze')}}
 document.getElementById('weeks').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;
   if(b.dataset.rules)S.view='r';else{S.view='s';S.w=+b.dataset.w}renderMain();window.scrollTo(0,0)});
 document.getElementById('days').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;S.view='s';S.d=+b.dataset.d;renderMain();window.scrollTo(0,0)});
 /* Laufende Einheit in der Kopfzeile (#12) */
 function refreshRun(){const c=document.getElementById('runchip'),id=runningId();
-  if(!id){c.hidden=true;return}const L=logs[id];c.hidden=false;c.dataset.id=id;
-  c.textContent='● '+fmtClock((Date.now()-(L.startedAt||Date.now()))/1000)}
+  if(!id){setHid(c,true);return}const L=logs[id];setHid(c,false);if(c.dataset.id!==id)c.dataset.id=id;
+  setTxt(c,'● '+fmtClock((Date.now()-(L.startedAt||Date.now()))/1000))}
 document.getElementById('runchip').addEventListener('click',ev=>{const m=/^w(\d+)d(\d)$/.exec(ev.currentTarget.dataset.id||'');if(!m)return;S.view='s';S.w=+m[1];S.d=+m[2]-1;renderMain();window.scrollTo(0,0)});
-setInterval(()=>{refreshRun();const el=document.getElementById('sclock');if(el){const L=logs[ID(S.w,S.d)];if(L&&L.startedAt)el.textContent=fmtClock((Date.now()-L.startedAt)/1000)}},1000);
+setInterval(()=>{refreshRun();const el=document.getElementById('sclock');if(el){const L=logs[ID(S.w,S.d)];if(L&&L.startedAt)setTxt(el,fmtClock((Date.now()-L.startedAt)/1000))}},1000);
 
 /* ---------- Einheit: Start, Ende, Abbruch (#12) ---------- */
 let sessUI=null;   // null | 'finish' | 'abort' | 'switch'
@@ -822,11 +832,11 @@ function clkTick(){const c=CLK;if(!c){TM.hidden=true;return}
   else{const l=left(c);frac=1-l/c.dur;
     if(!c.paused){[3,2,1].forEach(k=>{if(l<=k&&l>k-1&&!c.beeps['t'+k]){c.beeps['t'+k]=1;beep('tick')}});if(l<=0&&!c.beeps.end){c.beeps.end=1;beep('end');clkEnded(c)}}
     over=l<=0;txt=(over?'+':'')+fmtClock(Math.abs(l))}
-  TM.hidden=false;TM.className='timer'+(over?' over':'')+(c.kind==='next'?' next':'');
-  document.getElementById('tt').textContent=txt;
-  document.getElementById('tl').textContent=c.label||'';
-  document.getElementById('ts').textContent=over&&c.overSub?c.overSub:(c.sub||'');
-  document.getElementById('tbar').style.width=Math.max(0,Math.min(100,frac*100))+'%';
+  setHid(TM,false);setCls(TM,'timer'+(over?' over':'')+(c.kind==='next'?' next':''));
+  setTxt(document.getElementById('tt'),txt);
+  setTxt(document.getElementById('tl'),c.label||'');
+  setTxt(document.getElementById('ts'),over&&c.overSub?c.overSub:(c.sub||''));
+  setBar(document.getElementById('tbar'),frac);
   const btn=(a,t)=>'<button type="button" data-tact="'+a+'">'+t+'</button>';
   let b='';
   if(c.kind==='pause'||c.kind==='timer')b=(over?'':btn('m15','−15'))+btn('p15','+15')+btn('stop','Fertig');
@@ -937,8 +947,8 @@ function tabataTick(){if(!TB)return;const st=tbPhase();
     if(!st.end){[3,2,1].forEach(n=>{if(st.left<=n&&st.left>n-1&&!CLK.beeps[k+'_'+n]){CLK.beeps[k+'_'+n]=1;beep('tick')}});
       if(!CLK.beeps['s'+k]){CLK.beeps['s'+k]=1;if(st.p.k==='work')beep('go');else if(st.p.k!=='pre')beep('end');if(TB.lastPh!==k){TB.lastPh=k;renderTabata();return}}}}
   const n=document.getElementById('tbnum');if(n)n.textContent=TB.done?'✓':String(Math.ceil(Math.max(0,st.left)));
-  TM.hidden=false;TM.className='timer';document.getElementById('tt').textContent=TB.done?'fertig':String(Math.ceil(Math.max(0,st.left)));
-  document.getElementById('tl').textContent='Tabata · '+(TB.done?'fertig':phName(st.p.k));document.getElementById('ts').textContent='';
+  setHid(TM,false);setCls(TM,'timer');setTxt(document.getElementById('tt'),TB.done?'fertig':String(Math.ceil(Math.max(0,st.left))));
+  setTxt(document.getElementById('tl'),'Tabata · '+(TB.done?'fertig':phName(st.p.k)));setTxt(document.getElementById('ts'),'');setBar(document.getElementById('tbar'),0);
   const tb=document.getElementById('tbs');if(tb.dataset.h!=='tb'){tb.innerHTML='';tb.dataset.h='tb'}}
 const phName=k=>({pre:'Gleich geht’s los',work:'Arbeit',rest:'Pause',setrest:'Satzpause'}[k]||'');
 function renderTabata(){if(!TB){OV.innerHTML='';return}const st=tbPhase(),c=TB.cfg,p=st.p;
@@ -993,9 +1003,9 @@ function wodTick(){if(!WO)return;const st=wodPhase();
     [3,2,1].forEach(n=>{if(st.left<=n&&st.left>n-1&&!CLK.beeps[k+'_'+n]){CLK.beeps[k+'_'+n]=1;beep('tick')}});
     if(!CLK.beeps['s'+k]){CLK.beeps['s'+k]=1;if(st.p.k==='work')beep('go');if(WO.lastPh!==k){WO.lastPh=k;renderWod();return}}}
   const big=wodBig(st),n=document.getElementById('wdnum');if(n)n.textContent=big;
-  TM.hidden=false;TM.className='timer';document.getElementById('tt').textContent=WO.done?'fertig':big;
-  document.getElementById('tl').textContent=WODN[WO.cfg.kind]+' · '+(WO.done?'fertig':st.p.k==='pre'?'gleich geht’s los':WO.cfg.kind==='emom'?'Runde '+(st.p.r+1)+'/'+WO.cfg.rounds:WO.res.rounds+' Runden');
-  document.getElementById('ts').textContent='';const tb=document.getElementById('tbs');if(tb.dataset.h!=='wd'){tb.innerHTML='<button type="button" data-tact="open">Öffnen</button>';tb.dataset.h='wd'}}
+  setHid(TM,false);setCls(TM,'timer');setTxt(document.getElementById('tt'),WO.done?'fertig':big);setBar(document.getElementById('tbar'),0);
+  setTxt(document.getElementById('tl'),WODN[WO.cfg.kind]+' · '+(WO.done?'fertig':st.p.k==='pre'?'gleich geht’s los':WO.cfg.kind==='emom'?'Runde '+(st.p.r+1)+'/'+WO.cfg.rounds:WO.res.rounds+' Runden'));
+  setTxt(document.getElementById('ts'),'');const tb=document.getElementById('tbs');if(tb.dataset.h!=='wd'){tb.innerHTML='<button type="button" data-tact="open">Öffnen</button>';tb.dataset.h='wd'}}
 /* AMRAP und EMOM zählen runter, For Time hoch (Zeitlimit oben rechts) */
 function wodBig(st){if(WO.done)return '✓';if(st.p.k==='pre')return String(Math.ceil(Math.max(0,st.left)));
   return WO.cfg.kind==='fortime'?fmtClock(Math.max(0,st.run)):fmtClock(Math.ceil(Math.max(0,st.left)))}
@@ -1046,8 +1056,12 @@ function wodAction(k){if(!WO)return;const R=WO.res;
 const main=document.getElementById('main');
 let toastT=null;function toast(t){const el=document.getElementById('toast');el.textContent=t;el.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>{el.hidden=true},2500)}
 /* Uhr bei offener Tastatur oben andocken (#7) */
-document.addEventListener('focusin',ev=>{if(ev.target.matches('input,textarea'))document.body.classList.add('kb')});
-document.addEventListener('focusout',()=>{setTimeout(()=>{if(!document.activeElement||!document.activeElement.matches('input,textarea'))document.body.classList.remove('kb')},50)});
+/* #9: Bei offener Tastatur richtet WebKit fixe Elemente am Layout-Viewport aus, nicht am sichtbaren Bereich.
+   Die Uhrleiste wird per transform an den sichtbaren Bereich geschoben (kein Layout, kein Nachscrollen). */
+function placeTimer(){const v=window.visualViewport,y=document.body.classList.contains('kb')&&v?Math.max(0,Math.round(v.offsetTop)):0,t=y?'translateY('+y+'px)':'';if(TM.style.transform!==t)TM.style.transform=t}
+if(window.visualViewport){visualViewport.addEventListener('resize',placeTimer);visualViewport.addEventListener('scroll',placeTimer)}
+document.addEventListener('focusin',ev=>{if(ev.target.matches('input,textarea')){document.body.classList.add('kb');placeTimer()}});
+document.addEventListener('focusout',()=>{setTimeout(()=>{if(!document.activeElement||!document.activeElement.matches('input,textarea')){document.body.classList.remove('kb');placeTimer()}},50)});
 main.addEventListener('change',ev=>{const t=ev.target;
   if(t.id==='planfile'&&t.files[0])checkUpload(t.files[0]);
   else if(t.dataset&&t.dataset.done)t.dispatchEvent(new Event('input',{bubbles:true}));
