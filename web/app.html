@@ -125,6 +125,15 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
 .chip.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+/* Anleitung unter Regeln */
+.howto>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
+.howto>summary::-webkit-details-marker{display:none}
+.howto>summary h3{margin:0}
+.howto>summary .chev{color:var(--muted);transition:transform .2s}
+.howto[open]>summary .chev{transform:rotate(90deg)}
+.howto dl{margin:10px 0 0;display:grid;gap:10px}
+.howto dt{font-weight:600;font-size:15px}
+.howto dd{margin:2px 0 0;font-size:15px;color:var(--ink)}
 .sr.done input{border-color:color-mix(in srgb,var(--done) 45%,var(--line))}
 .note{width:100%;min-height:38px;border:1px dashed var(--line);border-radius:9px;background:transparent;padding:8px 10px;font-size:16px;resize:vertical}
 .ss{display:block;font-size:12px;color:var(--muted);letter-spacing:.04em;padding:10px 14px 0;text-transform:uppercase;font-weight:600}
@@ -682,6 +691,22 @@ function markNext(scroll){const rows=[...document.querySelectorAll('#main .sr[da
   return nx}
 
 /* ---------- Regeln, Pläne, Konto, Verwaltung ---------- */
+/* Anleitung für die Bedienung (unter Regeln, eingeklappt) */
+const HOWTO=[
+  ['Training starten','„Training starten“ tippen oder einfach den ersten Satz abhaken, dann startet die Einheit von selbst. Oben läuft die Trainingszeit mit.'],
+  ['Satz abhaken','Den Haken rechts neben dem Satz tippen. Leere Felder übernehmen dabei die grauen Vorschläge (Vorwoche oder Plan). Nochmal tippen hebt den Haken auf.'],
+  ['Satz nicht geschafft','Den Haken <b>lange drücken</b> (am Computer: Rechtsklick). Die tatsächlich geschafften Wiederholungen eintragen und „Speichern“. Der Satz zählt als erledigt, ist aber orange markiert; ein leeres RPE wird 10. Einmal tippen hebt es wieder auf.'],
+  ['Pause','Nach dem Haken läuft unten die Pause. Bei Supersätzen und Zirkeln steht dort erst „Weiter: …“ ohne Pause, die Pause kommt nach der letzten Übung der Runde. −15, +15 oder „Fertig“ passen sie an.'],
+  ['Ansicht','Bei Supersätzen und Zirkeln schaltet „Ansicht: Runden / Übungen“ zwischen Runde für Runde und Übung für Übung um.'],
+  ['Uhr','Das Uhr-Symbol oben öffnet Stoppuhr, Timer, Intervall, AMRAP und EMOM. Blöcke mit eigener Uhr haben einen Start-Knopf direkt im Block.'],
+  ['Kommentar und Feedback','Unter jeder Übung ist Platz für einen Kommentar (z. B. Gewicht, Band). Unten im Abschnitt „Feedback“: Tagesform und Rückmeldung zur Einheit.'],
+  ['Training beenden','„Training beenden“ zeigt Dauer und Sätze. Sind Sätze offen, kann man je Übung einen Grund wählen: <b>Zeit, Kraft, Schmerz</b> oder <b>bewusst weggelassen</b> (optional). Falls vergessen: die Endzeit anpassen.'],
+  ['Abbrechen','„Abbrechen“ markiert die Einheit als abgebrochen, die Einträge bleiben. Auch hier geht ein Grund je offener Übung. „Wieder öffnen“ macht beides rückgängig.'],
+  ['Nachtragen','Eine vergessene Einheit einfach nachträglich ausfüllen und bei „Trainiert am“ das richtige Datum setzen.'],
+  ['Verschieben','„Einheit verschieben“: entweder nur diese Einheit auf einen anderen Tag legen oder diese und alle folgenden rücken einen Termin weiter. Zurücknehmen geht hier unter Regeln.'],
+  ['Ohne Netz','Alles wird sofort auf dem Gerät gespeichert und übertragen, sobald wieder Verbindung da ist. Der Punkt oben rechts zeigt den Stand.'],
+  ['Neuer Plan','Weiter unten unter „Pläne“: Vorlage herunterladen, ausfüllen (lassen) und hochladen.']];
+function howtoBox(){return '<section class="box"><details class="howto"><summary><h3>So funktioniert’s</h3><span class="chev">›</span></summary><dl>'+HOWTO.map(([t,d])=>'<div><dt>'+t+'</dt><dd>'+d+'</dd></div>').join('')+'</dl></details></section>'}
 function renderRules(){
   const t=(rows,head)=>'<div class="tw"><table><thead><tr>'+head.map(x=>'<th>'+md(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+md(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   const mark=(w,d)=>{const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' ✓':st==='laeuft'?' ●':st==='abgebrochen'?' ✕':''};
@@ -696,7 +721,7 @@ function renderRules(){
     (r.p||[]).map(x=>'<p>'+md(x)+'</p>').join('')+(r.ul&&r.ul.length?'<ul>'+r.ul.map(x=>'<li>'+md(x)+'</li>').join('')+'</ul>':'')+'</section>';
   return '<div class="rules">'+
   '<div class="meta"><div><span class="phase">'+esc(P.name)+' · '+fmtD(st)+'–'+fmtD(end)+end.getFullYear()+'</span><h2>Regeln & Wochenaufbau</h2></div>'+(P.intro?'<p>'+md(P.intro)+'</p>':'')+'</div>'+
-  (P.rules||[]).map(sec).join('')+
+  howtoBox()+(P.rules||[]).map(sec).join('')+
   '<section class="box"><h3>Termine</h3>'+t(dates,['Woche',...DAYS.map((_,d)=>'Tag '+(d+1))])+'</section>'+
   '<section class="box"><h3>Ausgefallene und verschobene Termine</h3>'+rl+ml+'</section>'+
   planManager()+(ME.role==='admin'?adminBox():'')+accountBox()+'</div>'}
