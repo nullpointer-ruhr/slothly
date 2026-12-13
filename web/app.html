@@ -111,6 +111,20 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .sb{width:44px;height:44px;border-radius:10px;border:2px solid var(--line);background:var(--surface);display:grid;place-items:center;cursor:pointer;padding:0}
 .sb svg{width:22px;height:22px;opacity:.25} .sb svg path{stroke:var(--ink)}
 .sb.on{background:var(--done);border-color:var(--done)} .sb.on svg{opacity:1} .sb.on svg path{stroke:#fff}
+/* #6: Satz nicht geschafft (zählt als erledigt, orange markiert); langes Drücken ohne iOS-Menü und Textauswahl */
+.sb{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+.sb.on.fail{background:var(--warn);border-color:var(--warn)}
+.sr.done.fail input{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.failbox{display:flex;flex-wrap:wrap;align-items:end;gap:8px;background:var(--warn-soft);border-radius:10px;padding:10px;font-size:14px}
+.failbox b{flex-basis:100%}
+.failbox label{display:grid;gap:4px;font-size:13px;color:var(--muted);flex:1;min-width:120px}
+.failbox input{height:44px;border:1px solid var(--line);border-radius:9px;background:var(--surface);padding:0 10px;font-size:17px}
+/* #7: Grund je offener Übung */
+.skips{display:grid;gap:10px}
+.skrow{display:grid;gap:6px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
+.chip.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
 .sr.done input{border-color:color-mix(in srgb,var(--done) 45%,var(--line))}
 .note{width:100%;min-height:38px;border:1px dashed var(--line);border-radius:9px;background:transparent;padding:8px 10px;font-size:14px;resize:vertical}
 .ss{display:block;font-size:12px;color:var(--muted);letter-spacing:.04em;padding:10px 14px 0;text-transform:uppercase;font-weight:600}
@@ -515,18 +529,24 @@ function sessBox(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
       h='<div class="warnbox"><span>Diese Einheit läuft seit '+fmtDL(new Date(L.startedAt))+', '+hhmm(L.startedAt)+'. Vergessen zu beenden?</span>'+
         '<div class="sbtns"><button type="button" class="go" data-act="s-end-at" data-v="'+la+'">Um '+hhmm(la)+' beenden (letzter Satz)</button><button type="button" class="tbtn" data-act="s-finish">Anderes Ende…</button></div></div>'+h}
     if(sessUI==='finish')h+=finishBox(w,d,L);
-    if(sessUI==='abort')h+='<div class="finbox"><b>Einheit abbrechen?</b><span>Die Einträge bleiben erhalten, die Einheit gilt als abgebrochen.</span>'+
+    if(sessUI==='abort')h+='<div class="finbox"><b>Einheit abbrechen?</b><span>Die Einträge bleiben erhalten, die Einheit gilt als abgebrochen.</span>'+(()=>{const o=openEx(w,d,L);return o.length?skipChips(L,o):''})()+
       '<label>Grund (optional)<input id="abortwhy" maxlength="200" placeholder="z. B. Schulter, keine Zeit"></label>'+
       '<div class="sbtns"><button type="button" class="go" data-act="s-abort-ok">Abbrechen bestätigen</button><button type="button" class="tbtn" data-act="ui-close">Zurück</button></div></div>';
     return h}
   if(st==='fertig')return '<div class="sinfo"><span><span class="badge ok">fertig</span> '+(L.startedAt?hhmm(L.startedAt)+'–'+hhmm(L.finishedAt||L.startedAt)+' · ':'')+(L.durS?Math.round(L.durS/60)+' min':L.fb.dur?L.fb.dur+' min':'')+'</span><span class="sbtns"><button type="button" class="tbtn" data-act="s-reopen">Wieder öffnen</button></span></div>';
   return '<div class="sinfo"><span><span class="badge ab">abgebrochen</span> '+esc(L.abortReason||'')+'</span><span class="sbtns"><button type="button" class="tbtn" data-act="s-reopen">Wieder öffnen</button></span></div>'}
-function finishBox(w,d,L){const D=DAYS[d],p=progress(w,d),open=[];
-  D.ex.forEach(e=>{const n=rx(e,w).n,E=L.ex[e.b];let c=0;if(E)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)c++;if(c<n)open.push(e.b+' '+e.n+' ('+c+'/'+n+')')});
+/* #7: offene Übungen einer Einheit und Grund je Übung (ex.<Label>.skip = {reason, open}) */
+const SKIPR=[['zeit','Zeit'],['kraft','Kraft'],['schmerz','Schmerz'],['bewusst','bewusst weggelassen']];
+function openEx(w,d,L){const out=[];DAYS[d].ex.forEach(e=>{const n=rx(e,w).n,E=L.ex[e.b];let c=0;if(E)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)c++;if(c<n)out.push({b:e.b,n:n-c,txt:e.b+' '+e.n+' ('+c+'/'+n+')'})});return out}
+function skipChips(L,open){return '<div class="skips"><span>Noch offen, Grund (optional):</span>'+open.map(o=>{const E=L.ex[o.b],r=E&&E.skip&&E.skip.reason;
+  return '<div class="skrow"><span>'+esc(o.txt)+'</span><div class="chips">'+SKIPR.map(([k,t])=>'<button type="button" class="chip'+(r===k?' on':'')+'" data-act="skip" data-b="'+esc(o.b)+'" data-v="'+k+'" aria-pressed="'+(r===k)+'">'+t+'</button>').join('')+'</div></div>'}).join('')+'</div>'}
+/* Vor dem Beenden/Abbrechen: Anzahl offener Sätze aktualisieren, Gründe fertiger Übungen entfernen */
+function syncSkips(w,d,L){const open=openEx(w,d,L);Object.keys(L.ex).forEach(b=>{const E=L.ex[b];if(!E.skip)return;const o=open.find(x=>x.b===b);if(o)E.skip.open=o.n;else delete E.skip})}
+function finishBox(w,d,L){const p=progress(w,d),open=openEx(w,d,L);
   const now=Date.now(),dur=(now-L.startedAt)/1000;
   return '<div class="finbox"><b>Training beenden</b>'+
     '<span>Dauer <b>'+fmtClock(dur)+'</b> · Sätze <b>'+p.done+' / '+p.tot+'</b></span>'+
-    (open.length?'<div><span>Noch offen:</span><ul>'+open.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>':'<span>Alle Sätze erledigt.</span>')+
+    (open.length?skipChips(L,open):'<span>Alle Sätze erledigt.</span>')+
     (L.fb.form?'':'<div><span>Tagesform heute?</span><div class="form5" style="margin-top:6px">'+[1,2,3,4,5].map(n=>'<button type="button" data-act="form" data-v="'+n+'">'+n+'</button>').join('')+'</div></div>')+
     '<label>Ende (falls vergessen)<input type="time" id="finat" value="'+hhmm(now)+'"></label>'+
     '<div class="sbtns"><button type="button" class="go" data-act="s-finish-ok">Beenden</button><button type="button" class="tbtn" data-act="ui-close">Weiter trainieren</button></div></div>'}
@@ -615,9 +635,9 @@ function rowHtml(e,w,d,L,i,lbl,caps){const E=exLog(L,e.b),s=E.sets[i]||{},R=rx(e
     cells+='<label class="fi">'+(caps?'<span>'+esc(capOf(e,fl))+'</span>':'')+'<span class="iw"><input id="'+base+'-'+k+'" data-b="'+esc(e.b)+'" data-i="'+i+'" data-k="'+k+'" inputmode="'+im+'" placeholder="'+esc(ph)+'" value="'+esc(fval(e,s,fl))+'" aria-label="'+esc(e.b+' Satz '+(i+1)+' '+capOf(e,fl))+'">'+clk+'</span></label>'});
   cells+='<label class="fi">'+(caps?'<span>RPE</span>':'')+'<input id="'+base+'-rpe" data-b="'+esc(e.b)+'" data-i="'+i+'" data-k="rpe" inputmode="decimal" value="'+esc(s.rpe)+'" aria-label="'+esc(e.b+' Satz '+(i+1))+' RPE"></label>';
   const cols='34px repeat('+f.length+',minmax(0,1fr)) 56px 44px';
-  return '<div class="sr'+(s.d?' done':'')+(e.format==='per_pause'?' filler':'')+'" style="grid-template-columns:'+cols+'" data-b="'+esc(e.b)+'" data-i="'+i+'" data-lbl="'+esc(e.b+' '+e.n+' · Satz '+(i+1))+'">'+
+  return '<div class="sr'+(s.d?' done':'')+(s.d&&s.fail?' fail':'')+(e.format==='per_pause'?' filler':'')+'" style="grid-template-columns:'+cols+'" data-b="'+esc(e.b)+'" data-i="'+i+'" data-lbl="'+esc(e.b+' '+e.n+' · Satz '+(i+1))+'">'+
     '<span class="lb">'+lbl+'</span>'+cells+
-    '<button type="button" class="sb'+(s.d?' on':'')+'" data-act="set" data-b="'+esc(e.b)+'" data-i="'+i+'" aria-label="'+esc(e.b)+' Satz '+(i+1)+' erledigt">'+TICKB+'</button></div>'}
+    '<button type="button" class="sb'+(s.d?' on':'')+(s.d&&s.fail?' fail':'')+'" data-act="set" data-b="'+esc(e.b)+'" data-i="'+i+'" aria-label="'+esc(e.b)+' Satz '+(i+1)+' erledigt, lange drücken: nicht geschafft">'+TICKB+'</button></div>'}
 function renderEx(e,w,d,L){const R=rx(e,w),E=exLog(L,e.b);
   let h='<div class="ex" data-ex="'+esc(e.b)+'">'+exInfo(e,w,d,L,true)+'<div class="sets">';
   for(let i=0;i<R.n;i++)h+=rowHtml(e,w,d,L,i,R.top?'T':String(i+1),i===0);
@@ -1033,6 +1053,22 @@ main.addEventListener('change',ev=>{const t=ev.target;
   else if(t.dataset&&t.dataset.done)t.dispatchEvent(new Event('input',{bubbles:true}));
   else if(t.id==='mvd')moveWarn();
   else if(t.name==='mvk'){const one=t.value==='one';document.getElementById('mvdate').style.opacity=one?1:.4}});
+/* #6: Langes Drücken auf den Haken (oder Rechtsklick) öffnet „Nicht geschafft“ mit den tatsächlichen Wdh. */
+let lpT=null,lpSkip=false;   // lpSkip: den Klick direkt nach dem langen Drücken nicht als Haken werten
+function roundMark(row){const rd=row.closest('.round');if(rd){const all=[...rd.querySelectorAll('.sr')].every(r=>r.classList.contains('done'));rd.classList.toggle('done',all);rd.querySelector('.rn b').textContent=all?'✓':''}}
+function failKey(e){const f=fieldsOf(e);return f.includes('wdh')?'r':f.includes('zeit')?'t':null}
+function closeFail(){const x=document.getElementById('failbox');if(x)x.remove()}
+function openFail(b){const row=b.closest('.sr'),e=DAYS[S.d].ex.find(x=>x.b===b.dataset.b);if(!row||!e)return;closeFail();
+  const i=+b.dataset.i,s=exLog(getLog(ID(S.w,S.d)),e.b).sets[i]||{},k=failKey(e);let v='';
+  if(k){const inp=row.querySelector('input[data-k="'+k+'"]'),cur=inp?inp.value.trim():'',tgt=parseInt(inp?inp.placeholder:'',10);
+    v=(s.fail||!Number.isFinite(tgt))&&cur?cur:Number.isFinite(tgt)?String(Math.max(0,tgt-1)):''}
+  row.insertAdjacentHTML('afterend','<div class="failbox" id="failbox" data-b="'+esc(e.b)+'" data-i="'+i+'"><b>'+esc(row.dataset.lbl||'')+': nicht geschafft</b>'+
+    (k?'<label>'+(k==='r'?'Wdh. geschafft':'Sekunden geschafft')+'<input id="failv" inputmode="numeric" value="'+esc(v)+'"></label>':'')+
+    '<button type="button" class="go" data-act="fail-ok">Speichern</button><button type="button" class="tbtn" data-act="fail-x">Zurück</button></div>');
+  if(navigator.vibrate)navigator.vibrate(15)}
+main.addEventListener('pointerdown',ev=>{const b=ev.target.closest('.sb[data-act="set"]');clearTimeout(lpT);lpSkip=false;if(!b||ev.button>0)return;lpT=setTimeout(()=>{lpSkip=true;openFail(b)},550)});
+['pointerup','pointercancel'].forEach(t=>main.addEventListener(t,()=>clearTimeout(lpT),{passive:true}));
+main.addEventListener('contextmenu',ev=>{const b=ev.target.closest('.sb[data-act="set"]');if(!b)return;ev.preventDefault();clearTimeout(lpT);const fb=document.getElementById('failbox');if(!fb||fb.dataset.b!==b.dataset.b||fb.dataset.i!==b.dataset.i)openFail(b)});
 main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]');if(!b)return;primeAudio();
   const a=b.dataset.act,id=ID(S.w,S.d);
   /* Pläne */
@@ -1082,12 +1118,25 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
     startSession(L);sessUI=null;touch(id);renderMain();toast('Training gestartet');return}
   if(a==='sw-finish'){const o=runningId();if(o){const oL=logs[o];finishSession(oL,lastSetAt(oL)||Date.now());touch(o)}startSession(L);sessUI=null;touch(id);renderMain();return}
   if(a==='s-finish'){sessUI='finish';document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);document.getElementById('sessbox').scrollIntoView({block:'start',behavior:'smooth'});return}
+  if(a==='skip'){const E=exLog(L,b.dataset.b),v=b.dataset.v;
+    if(E.skip&&E.skip.reason===v)delete E.skip;else E.skip={reason:v,open:(openEx(S.w,S.d,L).find(o=>o.b===b.dataset.b)||{n:0}).n};
+    b.parentElement.querySelectorAll('.chip').forEach(x=>{const on=!!E.skip&&x.dataset.v===E.skip.reason;x.classList.toggle('on',on);x.setAttribute('aria-pressed',String(on))});touch(id);return}
+  if(a==='fail-x'){closeFail();return}
+  if(a==='fail-ok'){const fb=document.getElementById('failbox');if(!fb)return;const e=DAYS[S.d].ex.find(x=>x.b===fb.dataset.b),i=+fb.dataset.i,row=fb.previousElementSibling;if(!e||!row)return;
+    const E=exLog(L,e.b),s=E.sets[i]=E.sets[i]||{},k=failKey(e),fv=document.getElementById('failv'),was=!!s.d;
+    if(k&&fv&&fv.value.trim()!=='')s[k]=fv.value.trim();
+    s.d=true;s.fail=true;s.at=s.at||Date.now();if(!s.rpe)s.rpe='10';
+    if(statusOf(L)==='offen'){startSession(L);document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);toast('Training gestartet')}
+    row.querySelectorAll('input[data-k]').forEach(inp=>{const kk=inp.dataset.k;if(kk==='rpe'||kk===k){inp.value=s[kk]||'';return}
+      if(!s[kk]&&inp.placeholder&&(kk==='band'||/^[\d.,]+$/.test(inp.placeholder))){s[kk]=inp.placeholder;inp.value=inp.placeholder}});
+    fb.remove();row.classList.add('done','fail');const sb=row.querySelector('.sb');if(sb)sb.classList.add('on','fail');roundMark(row);
+    touch(id);if(!was)afterTick(e,i);else markNext(false);return}
   if(a==='s-finish-ok'){const v=(document.getElementById('finat')||{}).value;let at=Date.now();
     if(/^\d{2}:\d{2}$/.test(v||'')){const d=new Date();d.setHours(+v.slice(0,2),+v.slice(3),0,0);if(d.getTime()<=Date.now()+60e3&&d.getTime()>=L.startedAt)at=d.getTime()}
-    finishSession(L,at);sessUI=null;touch(id);renderMain();if(CLK&&CLK.kind!=='tabata'&&CLK.kind!=='wod')clkStop();toast('Training beendet · '+Math.round((L.durS||0)/60)+' min');return}
-  if(a==='s-end-at'){finishSession(L,+b.dataset.v);sessUI=null;touch(id);renderMain();return}
+    syncSkips(S.w,S.d,L);finishSession(L,at);sessUI=null;touch(id);renderMain();if(CLK&&CLK.kind!=='tabata'&&CLK.kind!=='wod')clkStop();toast('Training beendet · '+Math.round((L.durS||0)/60)+' min');return}
+  if(a==='s-end-at'){syncSkips(S.w,S.d,L);finishSession(L,+b.dataset.v);sessUI=null;touch(id);renderMain();return}
   if(a==='s-abort'){sessUI='abort';document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);return}
-  if(a==='s-abort-ok'){L.status='abgebrochen';L.finishedAt=Date.now();L.abortReason=(document.getElementById('abortwhy')||{}).value||'';if(L.startedAt)L.durS=Math.round((L.finishedAt-L.startedAt)/1000);sessUI=null;touch(id);renderMain();return}
+  if(a==='s-abort-ok'){syncSkips(S.w,S.d,L);L.status='abgebrochen';L.finishedAt=Date.now();L.abortReason=(document.getElementById('abortwhy')||{}).value||'';if(L.startedAt)L.durS=Math.round((L.finishedAt-L.startedAt)/1000);sessUI=null;touch(id);renderMain();return}
   if(a==='s-reopen'){L.status='laeuft';L.startedAt=L.startedAt||Date.now();delete L.finishedAt;delete L.durS;delete L.abortReason;touch(id);renderMain();return}
   if(a==='view'){VIEW=VIEW==='runden'?'uebungen':'runden';try{localStorage.setItem(VKEY,VIEW)}catch(e){}const y=scrollY;renderMain();scrollTo(0,y);return}
   if(a==='wod-start'){const D=DAYS[S.d],G=groupsOf(D).find(g=>g.g===b.dataset.g),c=D.clocks[G.g];
@@ -1105,14 +1154,15 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
   else if(a==='wu'){const E=exLog(L,b.dataset.b),i=+b.dataset.i;E.wu[i]=!E.wu[i];b.classList.toggle('on',E.wu[i]);b.querySelector('.tick').classList.toggle('on',E.wu[i])}
   else if(a==='form'){const v=+b.dataset.v;L.fb.form=L.fb.form===v?null:v;document.querySelectorAll('[data-act="form"]').forEach(x=>x.classList.toggle('on',+x.dataset.v===L.fb.form));
     const fh=document.getElementById('formhint');if(fh){fh.textContent=formHint(L.fb.form);fh.classList.toggle('low',!!L.fb.form&&L.fb.form<=2)}}
-  else if(a==='set'){const e=DAYS[S.d].ex.find(x=>x.b===b.dataset.b),E=exLog(L,b.dataset.b),i=+b.dataset.i;const s=E.sets[i]=E.sets[i]||{};s.d=!s.d;
-    const row=b.closest('.sr');
+  else if(a==='set'){if(lpSkip){lpSkip=false;return}   // Klick nach langem Drücken (#6)
+    closeFail();const e=DAYS[S.d].ex.find(x=>x.b===b.dataset.b),E=exLog(L,b.dataset.b),i=+b.dataset.i;const s=E.sets[i]=E.sets[i]||{};s.d=!s.d;if(!s.d)delete s.fail;
+    const row=b.closest('.sr');row.classList.toggle('fail',!!s.fail);b.classList.toggle('fail',!!s.fail);
     if(s.d){s.at=Date.now();
       if(statusOf(L)==='offen'){startSession(L);document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);toast('Training gestartet')}
       row.querySelectorAll('input[data-k]').forEach(inp=>{const k=inp.dataset.k;if(k!=='rpe'&&!s[k]&&inp.placeholder&&(k==='band'||/^[\d.,]+$/.test(inp.placeholder))){s[k]=inp.placeholder;inp.value=inp.placeholder}})}
     else delete s.at;
     b.classList.toggle('on',s.d);row.classList.toggle('done',s.d);
-    const rd=row.closest('.round');if(rd){const all=[...rd.querySelectorAll('.sr')].every(r=>r.classList.contains('done'));rd.classList.toggle('done',all);rd.querySelector('.rn b').textContent=all?'✓':''}
+    roundMark(row);
     if(s.d)afterTick(e,i);else markNext(false)}
   touch(id)});
 main.addEventListener('input',ev=>{const t=ev.target;const id=ID(S.w,S.d),L=getLog(id);
