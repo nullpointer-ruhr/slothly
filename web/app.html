@@ -418,7 +418,7 @@ function setTxt(el,v){if(el&&el.textContent!==v)el.textContent=v}
 function setHtml(el,v){if(el&&el.dataset.h!==v){el.innerHTML=v;el.dataset.h=v}}
 function setCls(el,v){if(el&&el.className!==v)el.className=v}
 function setHid(el,v){if(el&&el.hidden!==v)el.hidden=v}
-function setBar(el,f){if(!el)return;const v='scaleX('+Math.max(0,Math.min(1,f)).toFixed(3)+')';if(el.style.transform!==v)el.style.transform=v}
+function setBar(el,f){if(!el)return;const v='scaleX('+Math.max(0,Math.min(1,f)).toFixed(2)+')';if(el.style.transform!==v)el.style.transform=v}
 function store(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 function setStatus(){const el=document.getElementById('status');
   const pend=Object.keys(ver).some(k=>ver[k]!==saved[k])||schedPend||movesPend;
