@@ -125,6 +125,9 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chip{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
 .chip.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+/* Startdatum beim Hochladen und Neustarten */
+.startd{display:grid;gap:4px;font-size:13px}
+.startd input{height:40px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:var(--surface);font-size:16px}
 /* Anleitung unter Regeln */
 .howto>summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center}
 .howto>summary::-webkit-details-marker{display:none}
@@ -368,7 +371,7 @@ body.kb header{position:static}
    Plan aus der API, Einträge je Einheit als ein Dokument (offline-fähig),
    Uhr (Pause, Stoppuhr, Timer, Intervall, AMRAP, EMOM, For Time), Trainingsstatus, Verschieben, Verwaltung.
    ====================================================================== */
-const VERSION='0.3.0';
+const VERSION='0.3.1';
 let P=null,DAYS=[],PHASE=[],START=null,NW=6,ND=3,OFFS=[0,2,4];
 const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -391,6 +394,13 @@ const today0=()=>{const t=new Date();t.setHours(0,0,0,0);return t};
 function fmtClock(s){s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')}
 
 /* ---------- Termine: Ausfalltage (alle rücken nach) und einzelne Verschiebungen (#6) ---------- */
+/* Abstände der Trainingstage zum Start (gleich in src/planfile.ts, dayOffsets). Montag: Wochentage wie im Plan.
+   Sonst liegt Tag 1 auf dem Start: Trainingstag -> Wochentage bleiben, Woche läuft reihum; sonst rücken alle mit. */
+function offsFor(start,offs){const s=(start.getDay()+6)%7;if(!s)return offs;
+  if(offs.includes(s))return offs.map(o=>(o-s+7)%7).sort((a,b)=>a-b);const f=Math.min(...offs);return offs.map(o=>o-f)}
+/* Termine der ersten Woche und Ende als Text, für die Vorschau beim Hochladen und Neustarten */
+function startText(v,offs,weeks){if(!isIso(v))return 'Bitte ein Startdatum wählen.';const o=offsFor(fromIso(v),offs),at=n=>{const x=fromIso(v);x.setDate(x.getDate()+n);return x};
+  return 'Woche 1: '+o.map((n,i)=>'Tag '+(i+1)+' am '+wdOf(at(n))+' '+fmtD(at(n))).join(', ')+' · Ende '+fmtDL(at((weeks-1)*7+Math.max(...o)))}
 let sched={reha:[],updatedAt:0},moves={map:{},updatedAt:0},SKEY='',MKEY='';
 function slotDate(n){const x=new Date(START);x.setDate(x.getDate()+Math.floor(n/ND)*7+OFFS[n%ND]);return x}
 function slotOf(w,d){const k=(w-1)*ND+d,R=new Set(sched.reha);let c=-1;for(let n=0;;n++){if(!R.has(iso(slotDate(n)))){c++;if(c===k)return n}}}
@@ -742,7 +752,14 @@ function planManager(){
    '<label class="tbtn up">Plan hochladen<input type="file" id="planfile" accept=".json,application/json"></label></div>'+
    '<div id="planprev"></div><div class="plist" id="plist"></div></section>'}
 const dmy=x=>{const p=x.split('-');return p[2]+'.'+p[1]+'.'+p[0]};
-function mondayIso(){const t=new Date();t.setHours(12,0,0,0);t.setDate(t.getDate()-((t.getDay()+6)%7));return iso(t)}
+const startInput=(id,v)=>'<label class="startd">Start (erster Tag)<input type="date" id="'+id+'" value="'+esc(v)+'"></label>';
+/* Nur den Text aktualisieren, nicht neu zeichnen: sonst schließt sich die Datumsauswahl auf dem iPhone */
+function startChanged(t){const el=document.getElementById(t.id+'-t');if(!el)return;
+  if(t.id==='upstart'&&upCheck)el.textContent=startText(t.value,upCheck.summary.days.map(d=>d.offset),upCheck.summary.weeks);
+  else if(t.id==='pstart')el.textContent=startText(t.value,DAYS.map(d=>d.offset),NW)}
+/* Hochgeladener Plan mit dem gewählten Start; null, wenn keiner gewählt ist */
+function upWithStart(){const v=(document.getElementById('upstart')||{}).value;if(!isIso(v)){toast('Bitte ein Startdatum wählen');return null}
+  return Object.assign({},upPlan,{[upPlan.format==='slothly-plan/1'?'startDate':'start']:v})}
 async function loadPlanList(){const el=document.getElementById('plist');if(!el)return;
   try{const r=await api('GET','/api/plans');const d=await r.json();PLANS=d.plans;
     el.innerHTML=PLANS.length?'<b style="font-size:14px">Deine Zyklen</b>'+PLANS.map(x=>
@@ -766,7 +783,7 @@ function planConfirm(kind,id,step){
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="delete" data-v="'+esc(id)+'">Ja, „'+esc(x.name)+'“ endgültig löschen</button>'+cancel+'</div></div>';
   else el.innerHTML=step===1
      ?'<div class="rconf"><span><b>„'+esc(x.name)+'“ neu starten?</b> Der Plan bleibt, aber '+lost+', alle Ausfalltage und Verschiebungen werden gelöscht. Woche 1 beginnt am gewählten Tag.</span>'+
-       '<label style="display:grid;gap:4px;font-size:13px">Neuer Start (Montag der ersten Woche)<input type="date" id="pstart" value="'+mondayIso()+'" style="height:40px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:var(--surface);font-size:16px"></label>'+
+       startInput('pstart',iso(today0()))+(P&&P.id===id?'<span class="muted" id="pstart-t">'+esc(startText(iso(today0()),DAYS.map(d=>d.offset),NW))+'</span>':'')+
        '<div class="btns"><button type="button" class="go" data-act="pstep" data-k="restart" data-v="'+esc(id)+'">Weiter</button>'+cancel+exp+'</div></div>'
      :'<div class="rconf"><span><b>Wirklich neu starten?</b> '+(n?'Die '+n+' Einheit'+(n===1?'':'en')+' sind danach weg, das lässt sich nicht rückgängig machen. ':'')+'Neuer Start: <b>'+dmy(el.dataset.start)+'</b>.</span>'+
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="restart" data-v="'+esc(id)+'">Ja, endgültig neu starten</button>'+cancel+'</div></div>';
@@ -786,15 +803,15 @@ async function checkUpload(file){
     if(!r.ok)throw new Error(d.message||r.status);
     const warn=d.warnings.length?'<div><b>Hinweise</b><ul>'+d.warnings.map(w=>'<li>'+esc(w)+'</li>').join('')+'</ul></div>':'';
     if(!d.ok){showPrev('<div class="prev"><h4 class="bad">'+d.errors.length+' Fehler, bitte in der Datei korrigieren</h4><ul class="bad">'+d.errors.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+warn+'</div>');return}
-    upPlan=plan;upCheck=d;const s=d.summary,rp=d.replace;
+    upPlan=plan;upCheck=d;const s=d.summary,rp=d.replace,upStart=s.start.split('.').reverse().join('-');
     let rep='';
     if(P&&rp){if(!rp.possible)rep='<span class="muted">Ersetzen von „'+esc(P.name)+'“ geht nicht: '+esc(rp.errors.join(' '))+'</span>';
       else rep=(rp.orphans.length?'<div class="bad"><b>Beim Ersetzen nicht mehr angezeigt</b> (Einträge zu Blöcken, die es im neuen Plan nicht gibt):<ul>'+rp.orphans.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+
         '<label class="chk"><input type="checkbox" id="orphok"> Verstanden, trotzdem ersetzen</label></div>':'')+
         '<button type="button" class="go" data-act="planreplace">„'+esc(P.name)+'“ ersetzen, Einträge behalten</button>'}
     showPrev('<div class="prev"><h4>'+esc(s.name)+(s.subtitle?' · '+esc(s.subtitle):'')+'</h4>'+
-     '<span class="muted">'+s.start+' bis '+s.end+' · '+s.weeks+' Wochen · '+s.days.length+' Tage pro Woche</span>'+
-     s.days.map(t=>'<div><b>'+esc(t.weekday)+' · '+esc(t.title)+'</b>'+(t.skill?' <span class="muted">Skill: '+esc(t.skill)+'</span>':'')+(t.clocks&&t.clocks.length?' <span class="muted">Uhr: '+t.clocks.map(esc).join(', ')+'</span>':'')+'<ul>'+t.exercises.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>').join('')+warn+
+     '<span class="muted">'+s.weeks+' Wochen · '+s.days.length+' Tage pro Woche</span>'+startInput('upstart',upStart)+'<span class="muted" id="upstart-t">'+esc(startText(upStart,s.days.map(t=>t.offset),s.weeks))+'</span>'+
+     s.days.map((t,i)=>'<div><b>Tag '+(i+1)+' · '+esc(t.title)+'</b>'+(t.skill?' <span class="muted">Skill: '+esc(t.skill)+'</span>':'')+(t.clocks&&t.clocks.length?' <span class="muted">Uhr: '+t.clocks.map(esc).join(', ')+'</span>':'')+'<ul>'+t.exercises.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>').join('')+warn+
      '<div class="acts"><button type="button" class="'+(P?'tbtn':'go')+'" data-act="planok">Als neuen Zyklus übernehmen</button>'+rep+'<button type="button" class="tbtn" data-act="planno">Abbrechen</button></div>'+
      (P?'<span class="muted">Als neuer Zyklus bleibt „'+esc(P.name)+'“ mit allen Einträgen erhalten und lässt sich wieder aktivieren. Ersetzen behält die Einträge im laufenden Plan.</span>':'')+'</div>')}
   catch(e){if(e.message!=='401')showPrev('<div class="prev"><h4 class="bad">Prüfung fehlgeschlagen</h4><p class="muted">'+esc(e.message)+'</p></div>')}}
@@ -1090,6 +1107,7 @@ document.addEventListener('focusout',()=>{setTimeout(()=>{if(!document.activeEle
 main.addEventListener('change',ev=>{const t=ev.target;
   if(t.id==='planfile'&&t.files[0])checkUpload(t.files[0]);
   else if(t.dataset&&t.dataset.done)t.dispatchEvent(new Event('input',{bubbles:true}));
+  else if(t.id==='upstart'||t.id==='pstart')startChanged(t);
   else if(t.id==='mvd')moveWarn();
   else if(t.name==='mvk'){const one=t.value==='one';document.getElementById('mvdate').style.opacity=one?1:.4}});
 /* #6: Langes Drücken auf den Haken (oder Rechtsklick) öffnet „Nicht geschafft“ mit den tatsächlichen Wdh. */
@@ -1112,9 +1130,9 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
   const a=b.dataset.act,id=ID(S.w,S.d);
   /* Pläne */
   if(a==='planno'){upPlan=null;showPrev('');const f=document.getElementById('planfile');if(f)f.value='';return}
-  if(a==='planok'&&upPlan){b.disabled=true;savePlanSwitch(async()=>{const r=await api('POST','/api/plans',{plan:upPlan});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Speichern fehlgeschlagen');throw new Error('x')}}).catch(()=>{b.disabled=false});return}
+  if(a==='planok'&&upPlan){const plan=upWithStart();if(!plan)return;b.disabled=true;savePlanSwitch(async()=>{const r=await api('POST','/api/plans',{plan});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Speichern fehlgeschlagen');throw new Error('x')}}).catch(()=>{b.disabled=false});return}
   if(a==='planreplace'&&upPlan&&P){const ok=document.getElementById('orphok');if(ok&&!ok.checked){toast('Bitte erst bestätigen, dass die Einträge wegfallen dürfen');return}
-    b.disabled=true;savePlanSwitch(async()=>{const r=await api('PUT','/api/plans/'+P.id,{plan:upPlan,force:!!ok});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Ersetzen fehlgeschlagen');throw new Error('x')}try{localStorage.removeItem('slothly-plan')}catch(e){}}).catch(()=>{b.disabled=false});return}
+    const plan=upWithStart();if(!plan)return;b.disabled=true;savePlanSwitch(async()=>{const r=await api('PUT','/api/plans/'+P.id,{plan,force:!!ok});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Ersetzen fehlgeschlagen');throw new Error('x')}try{localStorage.removeItem('slothly-plan')}catch(e){}}).catch(()=>{b.disabled=false});return}
   if(a==='pask'){planConfirm(b.dataset.k,b.dataset.v,1);return}
   if(a==='pstep'){const el=document.querySelector('.pconf[data-for="'+b.dataset.v+'"]');
     if(b.dataset.k==='restart'){const v=document.getElementById('pstart').value;if(!isIso(v))return;el.dataset.start=v}
@@ -1228,8 +1246,8 @@ async function init(){
     try{P=JSON.parse(localStorage.getItem('slothly-plan'));ME=JSON.parse(localStorage.getItem('slothly-me'))||ME}catch(x){}
     if(!P){document.getElementById('main').innerHTML='<div class="meta"><h2>Keine Verbindung</h2><p>Der Plan konnte nicht geladen werden.</p></div>';mode='offline';setStatus();return}
     mode='offline'}
-  DAYS=P.days;PHASE=P.weekLabels||[];NW=P.weeks;ND=DAYS.length;OFFS=DAYS.map(d=>d.offset);
-  START=fromIso(P.startDate);
+  DAYS=P.days;PHASE=P.weekLabels||[];NW=P.weeks;ND=DAYS.length;
+  START=fromIso(P.startDate);OFFS=offsFor(START,DAYS.map(d=>d.offset));
   const rv=P.id+'-'+(P.revision||0);LKEY='slothly-logs-'+rv;SKEY='slothly-skips-'+rv;MKEY='slothly-moves-'+rv;
   try{logs=JSON.parse(localStorage.getItem(LKEY))||{}}catch(e){logs={}}
   try{const r=localStorage.getItem(SKEY);sched=r?JSON.parse(r):{reha:(P.skips&&P.skips.dates)||[],updatedAt:(P.skips&&P.skips.updatedAt)||0}}catch(e){}
