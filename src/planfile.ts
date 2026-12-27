@@ -220,7 +220,7 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
   if (!p.name?.trim()) e('name fehlt');
   long(p.name, 'name'); long(p.subtitle, 'untertitel'); long(p.intro, 'einleitung');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(p.startDate ?? '') || isNaN(Date.parse(p.startDate))) e('start muss ein Datum wie 2026-12-07 sein');
-  else if (new Date(p.startDate + 'T12:00:00Z').getUTCDay() !== 1) warnings.push('start ist kein Montag. Die Wochentage der Tage zählen ab diesem Datum.');
+  else if (new Date(p.startDate + 'T12:00:00Z').getUTCDay() !== 1) warnings.push('start ist kein Montag: Tag 1 liegt auf dem Startdatum. Ist das ein Trainingstag des Plans, bleiben die Wochentage, sonst verschieben sie sich mit.');
   if (!Number.isInteger(p.weeks) || p.weeks < 1 || p.weeks > LIMITS.weeks) e(`wochen muss eine ganze Zahl von 1 bis ${LIMITS.weeks} sein`);
   if (p.weekLabels?.length && p.weekLabels.length !== p.weeks) warnings.push(`wochenNamen hat ${p.weekLabels.length} Einträge, wochen ist ${p.weeks}`);
   if (p.topsetWeek != null && (!Number.isInteger(p.topsetWeek) || p.topsetWeek < 1 || p.topsetWeek > p.weeks)) e('topsatzWoche muss eine Woche des Plans sein oder null');
@@ -293,15 +293,28 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
   return { errors, warnings: [...new Set(warnings)].slice(0, 30) };
 }
 
+/**
+ * Abstände der Trainingstage zum Startdatum (gleich in web/app.html, offsFor). Start am Montag: Wochentage
+ * wie im Plan. Sonst liegt Tag 1 auf dem Start: Ist das ein Trainingstag, bleiben die Wochentage und die
+ * Woche läuft ab dort reihum; wenn nicht, behalten die Tage ihren Abstand und verschieben sich mit.
+ */
+export function dayOffsets(startDate: string, offs: number[]): number[] {
+  const s = (new Date(startDate + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  if (s === 0) return offs;
+  if (offs.includes(s)) return offs.map(o => (o - s + 7) % 7).sort((a, b) => a - b);
+  const first = Math.min(...offs);
+  return offs.map(o => o - first);
+}
+
 /** Kurzübersicht für die Vorschau vor dem Übernehmen. */
 export function summarize(p: PlanFile) {
   const s = new Date(p.startDate + 'T12:00:00Z');
-  const end = new Date(s); end.setUTCDate(end.getUTCDate() + (p.weeks - 1) * 7 + Math.max(...p.days.map(d => d.offset)));
+  const end = new Date(s); end.setUTCDate(end.getUTCDate() + (p.weeks - 1) * 7 + Math.max(...dayOffsets(p.startDate, p.days.map(d => d.offset))));
   const fmt = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('.');
   return {
     name: p.name, subtitle: p.subtitle ?? null, start: fmt(s), end: fmt(end), weeks: p.weeks,
     days: p.days.map(d => ({
-      title: d.title, weekday: WD[d.offset],
+      title: d.title, weekday: WD[d.offset], offset: d.offset,
       skill: d.skillBlock ? d.skillBlock.title : d.skill ? 'Skill (Text)' : null,
       clocks: Object.entries(d.clocks ?? {}).map(([L, c]) => `${L}: ${clockLabel(c)}`),
       exercises: d.ex.map(x => `${x.b} ${x.n} · ${captureLabel(x)}`),

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deriveCapture, parsePause, parseSeconds, parseSkillText, normalizeSkillBlock, splitSkillItem } from '../src/derive.ts';
+import { dayOffsets } from '../src/planfile.ts';
 
 test('Pausen aus allen Texten der beiden Pläne', () => {
   const cases: [string, number][] = [
@@ -60,4 +61,13 @@ test('Skill-Block aus der Plandatei', () => {
   assert.equal(b.weeks.length, 4);
   assert.deepEqual(b.weeks[0][0], { n: 'A', v: '3×5', q: 'a' });
   assert.deepEqual(b.weeks[3][0], { n: 'B', v: '3×10 s', q: null });
+});
+
+test('Startdatum: Montag wie im Plan, sonst liegt Tag 1 auf dem Start', () => {
+  assert.deepEqual(dayOffsets('2026-12-28', [0, 2, 4]), [0, 2, 4]);
+  assert.deepEqual(dayOffsets('2026-12-28', [1, 3, 6]), [1, 3, 6]);
+  assert.deepEqual(dayOffsets('2026-12-30', [0, 2, 4]), [0, 2, 5], 'Mi ist Trainingstag: Mi, Fr, Mo');
+  assert.deepEqual(dayOffsets('2027-01-03', [1, 3, 6]), [0, 2, 4], 'So ist Trainingstag: So, Di, Do');
+  assert.deepEqual(dayOffsets('2027-01-03', [0, 2, 4]), [0, 2, 4], 'So ist keiner: So, Di, Do');
+  assert.deepEqual(dayOffsets('2026-12-31', [1, 4, 5]), [0, 3, 4], 'Do ist keiner: Abstände bleiben');
 });
