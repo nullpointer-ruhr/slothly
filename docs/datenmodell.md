@@ -57,6 +57,8 @@ Dazu `set_logs.failed` und die View `skipped_logs` (eine Zeile je offener Übung
 zum Ausfüllen von Hand oder durch einen KI-Assistenten. `src/planfile.ts` wandelt es in die
 interne Form um und prüft es vollständig (alle Fehler auf einmal, dazu Hinweise).
 
-Hochladen legt immer einen neuen Plan an und aktiviert ihn; der alte bleibt mit seinen Logs.
+Hochladen legt einen neuen Plan an und aktiviert ihn; der alte bleibt mit seinen Logs.
+Alternativ ersetzt es den Inhalt des aktuellen Plans und behält dessen Einträge: Wochen und
+Tage mit Einträgen müssen bleiben, fallen Blöcke mit Einträgen weg, ist eine Bestätigung nötig.
 Der Export (`/api/export` bzw. `cli.ts export`) liefert Pläne im selben Format plus Logs,
 damit lässt sich ein Konto auf einen anderen Host umziehen, auch ohne Datenbank-Dump.
