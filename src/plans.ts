@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import type { Config } from './config.ts';
 import { tx, type Db, type Tx } from './db.ts';
 import { fail, normEmail, requireUser } from './auth.ts';
-import { checkPlan, parsePlanFile, summarize, toV2, type PlanFile, type PlanSlot } from './planfile.ts';
+import { activeIn, checkPlan, parsePlanFile, summarize, toV2, type PlanFile, type PlanSlot } from './planfile.ts';
 import { deriveCapture, parsePause, parseSkillText } from './derive.ts';
 
 export type { PlanFile } from './planfile.ts';
@@ -50,11 +50,12 @@ async function writePlanContent(c: Tx, planId: string, p: PlanFile) {
     await c.query('INSERT INTO schemes (plan_id, code, weeks) VALUES ($1, $2, $3)', [planId, code, JSON.stringify(weeks)]);
   for (const [di, d] of p.days.entries()) {
     const dr = await c.query<{ id: string }>(
-      `INSERT INTO plan_days (plan_id, idx, title, weekday_offset, warmup, skill, skill_block, cooldown, notes, group_labels, group_clocks)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO plan_days (plan_id, idx, title, weekday_offset, warmup, skill, skill_block, cooldown, notes, group_labels, group_clocks, active_weeks)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       [planId, di, d.title, d.offset, JSON.stringify(d.warm ?? []), d.skill ?? null, d.skillBlock ? JSON.stringify(d.skillBlock) : null,
        d.cool ?? null, JSON.stringify(d.notes ?? []), JSON.stringify(d.groups ?? {}),
-       d.clocks && Object.keys(d.clocks).length ? JSON.stringify(d.clocks) : null]);
+       d.clocks && Object.keys(d.clocks).length ? JSON.stringify(d.clocks) : null,
+       d.weeks ? JSON.stringify([...d.weeks].sort((a, b) => a - b)) : null]);
     for (const [pos, e] of d.ex.entries()) {
       const exId = await upsertExercise(c, e);
       await c.query(
@@ -99,7 +100,7 @@ export async function loadPlan(db: Db, userId: string, planId?: string) {
     skips: { dates: p.skip_dates, updatedAt: Number(p.skips_updated_at) },
     moves: { map: p.moves, updatedAt: Number(p.moves_updated_at) },
     days: days.map(d => ({
-      title: d.title, offset: d.weekday_offset, warm: d.warmup, skill: d.skill, cool: d.cooldown, notes: d.notes, groups: d.group_labels, clocks: d.group_clocks ?? {},
+      title: d.title, offset: d.weekday_offset, weeks: d.active_weeks, warm: d.warmup, skill: d.skill, cool: d.cooldown, notes: d.notes, groups: d.group_labels, clocks: d.group_clocks ?? {},
       // #5: strukturiert, sonst aus dem alten Text abgeleitet
       skillBlock: d.skill_block ?? parseSkillText(d.skill, p.weeks),
       ex: slots.filter(s => s.day_id === d.id).map(s => {
@@ -167,6 +168,7 @@ async function saveMoves(db: Db | Tx, planId: string, map: Record<string, string
 /**
  * #2: Prüft, ob ein neuer Plan einen bestehenden ersetzen kann, ohne Einträge zu verlieren.
  * Einträge hängen an Woche × Tag × Block-Label; fallen Wochen, Tage oder Labels mit Einträgen weg, wird gewarnt.
+ * Auch eine Einheit, deren Tag in ihrer Woche nicht mehr aktiv wäre (wochen), verhindert das Ersetzen.
  */
 export async function replaceCheck(db: Db | Tx, planId: string, p: PlanFile) {
   const logs = (await db.query<{ week: number; day_idx: number; data: { ex?: Record<string, { sets?: unknown[]; note?: string }> } }>(
@@ -175,6 +177,8 @@ export async function replaceCheck(db: Db | Tx, planId: string, p: PlanFile) {
   const maxWeek = Math.max(0, ...logs.map(l => l.week)), maxDay = Math.max(-1, ...logs.map(l => l.day_idx));
   if (maxWeek > p.weeks) errors.push(`Es gibt Einträge bis Woche ${maxWeek}, der neue Plan hat nur ${p.weeks} Wochen.`);
   if (maxDay + 1 > p.days.length) errors.push(`Es gibt Einträge an Tag ${maxDay + 1}, der neue Plan hat nur ${p.days.length} Tage pro Woche.`);
+  const inactive = logs.filter(l => l.week <= p.weeks && p.days[l.day_idx] && !activeIn(p.days[l.day_idx], l.week)).sort((a, b) => a.week - b.week || a.day_idx - b.day_idx);
+  if (inactive.length) errors.push(`Es gibt Einträge an Tagen, die im neuen Plan in dieser Woche nicht aktiv sind: ${inactive.map(l => `W${l.week} Tag ${l.day_idx + 1} („${p.days[l.day_idx].title}“)`).join(', ')}.`);
   const filled = (e: { sets?: unknown[]; note?: string }) => !!e.note || (e.sets ?? []).some(x => x && typeof x === 'object' && Object.values(x as object).some(v => v !== '' && v !== false && v != null));
   for (const l of logs) {
     const day = p.days[l.day_idx];

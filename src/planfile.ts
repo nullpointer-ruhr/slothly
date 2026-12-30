@@ -25,7 +25,10 @@ export interface PlanSlot {
   tabata?: TabataCfg | null;
 }
 export interface PlanDay {
-  title: string; offset: number; warm?: string[]; skill?: string | null; cool?: string | null;
+  title: string; offset: number;
+  /** Planwochen, in denen der Tag gilt (fehlt oder null = alle). */
+  weeks?: number[] | null;
+  warm?: string[]; skill?: string | null; cool?: string | null;
   /** #5: strukturierter Skill-Block; ohne ihn wird `skill` (Text) beim Laden zerlegt. */
   skillBlock?: SkillBlock | null;
   notes?: string[]; groups?: Record<string, string>;
@@ -49,7 +52,7 @@ export interface PlanV2 {
   schemata: Record<string, { saetze: number; rpe?: string | null }[]>;
   regeln?: { titel: string; absaetze?: string[]; liste?: string[]; tabelle?: { kopf: string[]; zeilen: string[][] } }[];
   tage: {
-    titel: string; wochentag: string; aufwaermen?: string[]; cooldown?: string | null;
+    titel: string; wochentag: string; wochen?: number[] | null; aufwaermen?: string[]; cooldown?: string | null;
     skill?: string | { titel?: string; dauer?: string; hinweis?: string; wochen?: unknown[]; uebungen?: unknown[] } | null;
     hinweise?: string[]; bloecke?: Record<string, string | { titel?: string; uhr?: ClockV2 }>;
     uebungen: {
@@ -66,7 +69,8 @@ const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const DARST: Record<string, Format> = { saetze: 'standard', pausenfueller: 'per_pause', zirkel: 'circuit', runden: 'rounds', tabata: 'tabata' };
 const DARST_REV: Record<Format, string> = { standard: 'saetze', per_pause: 'pausenfueller', circuit: 'zirkel', rounds: 'runden', tabata: 'tabata' };
 
-export const LIMITS = { weeks: 26, days: 7, exercises: 40, text: 500 };
+/** days: höchstens 9 Einträge unter tage, weil die Log-Schlüssel w<Woche>d<Tag> nur eine Ziffer für den Tag haben. */
+export const LIMITS = { weeks: 26, days: 9, exercises: 40, text: 500 };
 
 const str = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v));
 const strs = (v: unknown) => (Array.isArray(v) ? v.map(x => String(x)) : []);
@@ -129,7 +133,7 @@ function fromV2(f: PlanV2, errors: string[]): PlanFile {
       const bl = blocksFromV2(t?.bloecke, `Tag ${di + 1}`, errors);
       if (off < 0) errors.push(`Tag ${di + 1}: wochentag muss Mo, Di, Mi, Do, Fr, Sa oder So sein`);
       return {
-        title: String(t?.titel ?? ''), offset: off, warm: strs(t?.aufwaermen), cool: str(t?.cooldown),
+        title: String(t?.titel ?? ''), offset: off, weeks: t?.wochen ?? null, warm: strs(t?.aufwaermen), cool: str(t?.cooldown),
         skill: typeof t?.skill === 'string' ? str(t.skill) : null,
         skillBlock: t?.skill && typeof t.skill === 'object' ? normalizeSkillBlock(t.skill, Number(f.wochen) || 1) : null,
         notes: strs(t?.hinweise), groups: bl.groups, clocks: bl.clocks,
@@ -169,7 +173,7 @@ export function toV2(p: PlanFile): PlanV2 {
       return o;
     }),
     tage: p.days.map(d => ({
-      titel: d.title, wochentag: WD[d.offset], aufwaermen: d.warm ?? [],
+      titel: d.title, wochentag: WD[d.offset], ...(d.weeks ? { wochen: d.weeks } : {}), aufwaermen: d.warm ?? [],
       skill: d.skillBlock ? { titel: d.skillBlock.title, ...(d.skillBlock.dur ? { dauer: d.skillBlock.dur } : {}), ...(d.skillBlock.hint ? { hinweis: d.skillBlock.hint } : {}),
         wochen: d.skillBlock.weeks.map(w => w.map(i => ({ name: i.n, ...(i.v ? { vorgabe: i.v } : {}), ...(i.q ? { video: i.q } : {}) }))) } : (d.skill ?? null),
       cooldown: d.cool ?? null,
@@ -235,17 +239,35 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
   }
 
   if (!Array.isArray(p.days) || !p.days.length) { e('tage fehlt: mindestens ein Trainingstag'); return { errors, warnings }; }
-  if (p.days.length > LIMITS.days) e(`höchstens ${LIMITS.days} Tage pro Woche`);
+  if (p.days.length > LIMITS.days) e(`höchstens ${LIMITS.days} Einträge unter tage`);
   const offs = p.days.map(d => d.offset);
-  if (new Set(offs).size !== offs.length) e('zwei Tage haben denselben wochentag');
+  const weeksOk = p.days.map((d, di) => {
+    if (d.weeks == null) return true;
+    const T = `Tag ${di + 1}`, w: unknown[] = d.weeks;
+    if (!Array.isArray(w) || !w.length) { e(`${T}: wochen muss eine Liste mit mindestens einer Woche sein (weglassen = alle Wochen)`); return false; }
+    if (!w.every(x => Number.isInteger(x) && (x as number) >= 1 && (x as number) <= p.weeks)) { e(`${T}: wochen darf nur ganze Zahlen von 1 bis ${p.weeks} enthalten`); return false; }
+    if (new Set(w).size !== w.length) { e(`${T}: wochen enthält eine Woche doppelt`); return false; }
+    return true;
+  });
+  if (weeksOk.every(Boolean) && Number.isInteger(p.weeks) && p.weeks >= 1 && p.weeks <= LIMITS.weeks) {
+    const all = Array.from({ length: p.weeks }, (_, i) => i + 1);
+    p.days.forEach((a, i) => p.days.slice(i + 1).forEach((b, j) => {
+      if (a.offset !== b.offset) return;
+      const both = all.filter(w => activeIn(a, w) && activeIn(b, w));
+      if (both.length) e(`Tag ${i + 1} und Tag ${i + j + 2} haben denselben wochentag${a.weeks || b.weeks ? ` in Woche ${both.join(', ')}` : ' (mit wochen auf verschiedene Wochen verteilen)'}`);
+    }));
+    const empty = all.filter(w => !p.days.some(d => activeIn(d, w)));
+    if (empty.length) e(`Woche ${empty.join(', ')}: kein Trainingstag aktiv`);
+  }
   if (offs.some((o, i) => i > 0 && o < offs[i - 1])) e('tage bitte in Wochenreihenfolge angeben (z. B. Mo, Mi, Fr)');
   const used = new Set<string>();
   p.days.forEach((d, di) => {
     const T = `Tag ${di + 1}`;
+    const active = (i: number) => !weeksOk[di] || activeIn(d, i + 1);
     if (!d.title?.trim()) e(`${T}: titel fehlt`);
     if (!Number.isInteger(d.offset) || d.offset < 0 || d.offset > 6) e(`${T}: wochentag ungültig`);
     if (d.skillBlock) {
-      if (d.skillBlock.weeks.some(w => !w.length || w.some(i => !i.n.trim()))) e(`${T}: skill braucht pro Woche mindestens ein Element mit name`);
+      if (d.skillBlock.weeks.some((w, i) => active(i) && (!w.length || w.some(i => !i.n.trim())))) e(`${T}: skill braucht pro Woche mindestens ein Element mit name`);
     }
     if (!Array.isArray(d.ex) || !d.ex.length) { e(`${T}: uebungen fehlt`); return; }
     if (d.ex.length > LIMITS.exercises) e(`${T}: höchstens ${LIMITS.exercises} Übungen`);
@@ -274,7 +296,8 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
         }
       }
       if (x.top && p.topsetWeek == null) warnings.push(`${W}: topsatz gesetzt, aber keine topsatzWoche`);
-      if (x.format === 'standard' && x.scheme in schemes && schemes[x.scheme].some(w => Array.isArray(w) && !w[1])) warnings.push(`${W}: Schema ${x.scheme} hat Wochen ohne rpe`);
+      if (x.top && p.topsetWeek != null && !active(p.topsetWeek - 1)) warnings.push(`${W}: topsatz gesetzt, aber der Tag ist in der topsatzWoche nicht aktiv`);
+      if (x.format === 'standard' && x.scheme in schemes && Array.isArray(schemes[x.scheme]) && schemes[x.scheme].some((w, i) => active(i) && Array.isArray(w) && !w[1])) warnings.push(`${W}: Schema ${x.scheme} hat Wochen ohne rpe`);
     });
     const letters = new Set(d.ex.map(x => (x.b === 'A+' ? 'A' : x.b?.[0])));
     for (const [L, c] of Object.entries(d.clocks ?? {})) {
@@ -297,24 +320,37 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
  * Abstände der Trainingstage zum Startdatum (gleich in web/app.html, offsFor). Start am Montag: Wochentage
  * wie im Plan. Sonst liegt Tag 1 auf dem Start: Ist das ein Trainingstag, bleiben die Wochentage und die
  * Woche läuft ab dort reihum; wenn nicht, behalten die Tage ihren Abstand und verschieben sich mit.
+ * Gerechnet wird mit den verschiedenen Wochentagen des ganzen Plans: Tage mit demselben Wochentag (wochen)
+ * bekommen denselben Abstand, und die Abstände sind in jeder Woche gleich.
  */
 export function dayOffsets(startDate: string, offs: number[]): number[] {
   const s = (new Date(startDate + 'T12:00:00Z').getUTCDay() + 6) % 7;
   if (s === 0) return offs;
-  if (offs.includes(s)) return offs.map(o => (o - s + 7) % 7).sort((a, b) => a - b);
-  const first = Math.min(...offs);
-  return offs.map(o => o - first);
+  const days = [...new Set(offs)].sort((a, b) => a - b);
+  const at = days.includes(s) ? days.map(o => (o - s + 7) % 7).sort((a, b) => a - b) : days.map(o => o - days[0]);
+  return offs.map(o => at[days.indexOf(o)]);
+}
+
+/** Gilt der Tag in dieser Planwoche? */
+export const activeIn = (d: Pick<PlanDay, 'weeks'>, week: number) => !d.weeks || d.weeks.includes(week);
+
+/** Alle Einheiten (Woche × aktiver Tag) mit Abstand zum Startdatum in Tagen, in zeitlicher Reihenfolge (gleich in web/app.html, unitsOf und OFFS). */
+export function planUnits(p: Pick<PlanFile, 'startDate' | 'weeks'> & { days: Pick<PlanDay, 'offset' | 'weeks'>[] }) {
+  const offs = dayOffsets(p.startDate, p.days.map(d => d.offset));
+  const out: { week: number; day: number; offset: number }[] = [];
+  for (let w = 1; w <= p.weeks; w++) p.days.forEach((d, i) => { if (activeIn(d, w)) out.push({ week: w, day: i, offset: (w - 1) * 7 + offs[i] }); });
+  return out;
 }
 
 /** Kurzübersicht für die Vorschau vor dem Übernehmen. */
 export function summarize(p: PlanFile) {
   const s = new Date(p.startDate + 'T12:00:00Z');
-  const end = new Date(s); end.setUTCDate(end.getUTCDate() + (p.weeks - 1) * 7 + Math.max(...dayOffsets(p.startDate, p.days.map(d => d.offset))));
+  const end = new Date(s); end.setUTCDate(end.getUTCDate() + planUnits(p).at(-1)!.offset);
   const fmt = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('.');
   return {
     name: p.name, subtitle: p.subtitle ?? null, start: fmt(s), end: fmt(end), weeks: p.weeks,
     days: p.days.map(d => ({
-      title: d.title, weekday: WD[d.offset], offset: d.offset,
+      title: d.title, weekday: WD[d.offset], offset: d.offset, weeks: d.weeks ?? null,
       skill: d.skillBlock ? d.skillBlock.title : d.skill ? 'Skill (Text)' : null,
       clocks: Object.entries(d.clocks ?? {}).map(([L, c]) => `${L}: ${clockLabel(c)}`),
       exercises: d.ex.map(x => `${x.b} ${x.n} · ${captureLabel(x)}`),

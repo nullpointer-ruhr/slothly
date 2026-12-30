@@ -17,11 +17,26 @@ users ─┬─ sessions, login_tokens
 | `exercises` | Übung mit Name, Hauptmuskel, Video-Suchbegriff. Eindeutig über den Namen, beide Pläne nutzen dieselben Zeilen. |
 | `plans` | Ein Zyklus eines Nutzers: Name, Startdatum, Wochenzahl, Wochenbezeichnungen, Topsatz-Woche, Regeltext, ausgefallene Termine. Pro Nutzer ist genau ein Plan aktiv. |
 | `schemes` | Sätze und Ziel-RPE je Woche, z. B. `SH = [[3,"7"],[4,"7"],[4,"7"],[4,"7–8"],[3,"8"],[2,"6"]]`. Mehrere Übungen teilen sich ein Schema. |
-| `plan_days` | Tag 1–3 mit Wochentag (0 = Mo), Aufwärmen, Skill, Cool-down, Hinweisen, Blocknamen. |
+| `plan_days` | Eintrag unter `tage` mit Wochentag (0 = Mo), `active_weeks` (Planwochen, in denen der Tag gilt, NULL = alle), Aufwärmen, Skill, Cool-down, Hinweisen, Blocknamen. |
 | `plan_slots` | Position im Tag: Label (`A`, `A+`, `B1` …), Übung, Kadenz, Startgewicht, Pause, Schema, Darstellung (`standard`, `per_pause`, `circuit`, `rounds`, `tabata`), Wdh.-Bereich, Seite, Aufwärmsätze, Topsatz, Deckel-Hinweis. |
 
 Ein neuer Zyklus ist ein neuer Plan (Import, dann aktiv). Alte Pläne und ihre Logs bleiben
 unverändert, damit Verläufe über Zyklen hinweg stimmen.
+
+### Wechselnde Wochen und Termine
+
+Mehrere Tage dürfen denselben Wochentag haben, wenn sich ihre Wochen (`wochen` in der Datei, `active_weeks`
+in der DB) nicht überschneiden. `idx` bleibt der Index unter `tage`, damit sind die Log-Schlüssel
+`w<Woche>d<Tag>` und `day_idx` unabhängig davon, wie viele Tage eine Woche hat. Die App zeigt dagegen
+die Position in der Woche an („Tag 3“). Die View-Spalte `day` ist `idx + 1`; `day_title` ist eindeutiger.
+Weil der Index zählt: wird bei einem Plan mit Einträgen ein Tag eingefügt, rutschen die Einträge der Tage dahinter.
+
+Eine Einheit ist Woche × aktiver Tag. Termine laufen über die Liste aller Einheiten in zeitlicher
+Reihenfolge; ein Ausfalltag schiebt alle folgenden um einen Termin. Hinter dem Planende gilt das Muster
+der letzten Woche weiter. Startet der Plan nicht am Montag, zählen die verschiedenen Wochentage des ganzen
+Plans: Der früheste liegt auf dem Startdatum. Ist das Startdatum selbst ein Trainingstag des Plans, bleiben
+die Wochentage und die Tage laufen reihum, sonst behalten sie ihren Abstand. Tage mit demselben Wochentag
+liegen so immer gleich. Ist der erste Tag in Woche 1 nicht aktiv, beginnt das Training entsprechend später.
 
 ## Trainingsdaten
 
@@ -59,6 +74,6 @@ interne Form um und prüft es vollständig (alle Fehler auf einmal, dazu Hinweis
 
 Hochladen legt einen neuen Plan an und aktiviert ihn; der alte bleibt mit seinen Logs.
 Alternativ ersetzt es den Inhalt des aktuellen Plans und behält dessen Einträge: Wochen und
-Tage mit Einträgen müssen bleiben, fallen Blöcke mit Einträgen weg, ist eine Bestätigung nötig.
+Tage mit Einträgen müssen bleiben und in ihrer Woche aktiv sein, fallen Blöcke mit Einträgen weg, ist eine Bestätigung nötig.
 Der Export (`/api/export` bzw. `cli.ts export`) liefert Pläne im selben Format plus Logs,
 damit lässt sich ein Konto auf einen anderen Host umziehen, auch ohne Datenbank-Dump.
