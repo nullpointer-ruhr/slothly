@@ -84,7 +84,7 @@ async function upsertExercise(c: Tx, e: PlanSlot): Promise<string> {
 export async function loadPlan(db: Db, userId: string, planId?: string) {
   const pr = await db.query(
     `SELECT id, name, subtitle, to_char(start_date, 'YYYY-MM-DD') AS start_date, weeks, week_labels, topset_week, intro, day_note, rules,
-            skip_dates, skips_updated_at, revision, moves, moves_updated_at
+            skip_dates, skips_updated_at, revision, moves, moves_updated_at, calendar
        FROM plans WHERE user_id = $1 AND ${planId ? 'id = $2' : 'active'}`, planId ? [userId, planId] : [userId]);
   const p = pr.rows[0];
   if (!p) return null;
@@ -95,7 +95,7 @@ export async function loadPlan(db: Db, userId: string, planId?: string) {
     `SELECT s.*, e.name, e.muscle, e.video_query FROM plan_slots s JOIN exercises e ON e.id = s.exercise_id
       WHERE s.day_id = ANY($1) ORDER BY s.position`, [days.map(d => d.id)])).rows;
   return {
-    id: p.id, revision: p.revision, name: p.name, subtitle: p.subtitle, startDate: p.start_date, weeks: p.weeks, weekLabels: p.week_labels,
+    id: p.id, revision: p.revision, calendar: p.calendar, name: p.name, subtitle: p.subtitle, startDate: p.start_date, weeks: p.weeks, weekLabels: p.week_labels,
     topsetWeek: p.topset_week, intro: p.intro, dayNote: p.day_note, rules: p.rules, schemes,
     skips: { dates: p.skip_dates, updatedAt: Number(p.skips_updated_at) },
     moves: { map: p.moves, updatedAt: Number(p.moves_updated_at) },
@@ -235,8 +235,8 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const logs: Record<string, unknown> = {};
     for (const l of (await db.query('SELECT week, day_idx, data FROM workout_logs WHERE plan_id = $1', [req.params.id])).rows)
       logs[`w${l.week}d${l.day_idx + 1}`] = l.data;
-    const s = (await db.query('SELECT skip_dates, skips_updated_at, revision, moves, moves_updated_at FROM plans WHERE id = $1', [req.params.id])).rows[0];
-    return { revision: s.revision, logs, skips: { dates: s.skip_dates, updatedAt: Number(s.skips_updated_at) },
+    const s = (await db.query('SELECT skip_dates, skips_updated_at, revision, moves, moves_updated_at, calendar FROM plans WHERE id = $1', [req.params.id])).rows[0];
+    return { revision: s.revision, calendar: s.calendar, logs, skips: { dates: s.skip_dates, updatedAt: Number(s.skips_updated_at) },
              moves: { map: s.moves, updatedAt: Number(s.moves_updated_at) } };
   });
 
@@ -276,6 +276,15 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (await saveMoves(db, req.params.id, map as Record<string, string>, Number(req.body?.updatedAt) || Date.now())) return { ok: true };
     const s = (await db.query('SELECT moves, moves_updated_at FROM plans WHERE id = $1', [req.params.id])).rows[0];
     return reply.code(409).send({ map: s.moves, updatedAt: Number(s.moves_updated_at) });
+  });
+
+  // Ansicht des Plans: mit Terminen oder ohne Kalender. Ändert nur die Anzeige, keine Termine oder Einträge.
+  app.put('/api/plans/:id/view', async (req: FastifyRequest<{ Params: { id: string }; Body: { calendar?: unknown } }>) => {
+    const u = await requireUser(db, cfg, req);
+    await ownPlan(u.userId, req.params.id);
+    if (typeof req.body?.calendar !== 'boolean') fail(400, 'calendar muss true oder false sein');
+    await db.query('UPDATE plans SET calendar = $2 WHERE id = $1', [req.params.id, req.body.calendar]);
+    return { ok: true };
   });
 
   // ---------- Pläne selbst verwalten: Vorlage, Download, Prüfen, Hochladen, Wechseln ----------
@@ -353,7 +362,7 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.get('/api/plans', async req => {
     const u = await requireUser(db, cfg, req);
     const r = await db.query(
-      `SELECT p.id, p.name, p.subtitle, to_char(p.start_date, 'YYYY-MM-DD') AS start, p.weeks, p.active,
+      `SELECT p.id, p.name, p.subtitle, to_char(p.start_date, 'YYYY-MM-DD') AS start, p.weeks, p.active, p.calendar,
               (SELECT count(*)::int FROM workout_logs w WHERE w.plan_id = p.id) AS sessions
          FROM plans p WHERE p.user_id = $1 ORDER BY p.start_date DESC, p.created_at DESC`, [u.userId]);
     return { plans: r.rows };

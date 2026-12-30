@@ -1,4 +1,4 @@
-// Wechselnde Wochen (tage[].wochen): Speichern, Laden, Export und Ersetzen mit Einträgen.
+// Wechselnde Wochen (tage[].wochen): Speichern, Laden, Export und Ersetzen mit Einträgen. Dazu die Ansicht ohne Kalender.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import type { FastifyInstance } from 'fastify';
@@ -65,4 +65,38 @@ test('Ersetzen: Einheit mit Einträgen darf nicht inaktiv werden, auch nicht mit
   assert.equal((await req('PUT', `/api/plans/${id}`, { plan: ok })).statusCode, 200);
   assert.deepEqual((await req('GET', '/api/plan')).json().days[2].weeks, [2]);
   assert.ok((await req('GET', `/api/plans/${id}/logs`)).json().logs.w2d3, 'Einträge bleiben');
+});
+
+test('Ansicht ohne Kalender: je Plan gespeichert, verlustfrei, nicht im Plan-Format', async () => {
+  const p = (await req('GET', '/api/plan')).json();
+  const view = (id: string, body: object) => req('PUT', `/api/plans/${id}/view`, body);
+  assert.equal(p.calendar, true, 'Standard: mit Terminen');
+  assert.equal((await req('PUT', `/api/plans/${p.id}/skips?rev=0`, { dates: ['2027-01-07'], updatedAt: Date.now() })).statusCode, 200);
+  assert.equal((await req('PUT', `/api/plans/${p.id}/moves?rev=0`, { map: { w1d1: '2027-01-05' }, updatedAt: Date.now() })).statusCode, 200);
+  const vorher = (await req('GET', `/api/plans/${p.id}/logs`)).json();
+
+  assert.equal((await view(p.id, { calendar: false })).statusCode, 200);
+  assert.equal((await req('GET', '/api/plan')).json().calendar, false);
+  assert.equal((await req('GET', '/api/plans')).json().plans[0].calendar, false);
+  assert.deepEqual((await req('GET', `/api/plans/${p.id}/logs`)).json(), { ...vorher, calendar: false }, 'Einträge, Ausfall und Verschiebungen unverändert');
+  const dl = (await req('GET', '/api/plan/download')).json();
+  assert.ok(!/calendar/.test(JSON.stringify(dl)));
+
+  // Bleibt beim Ersetzen und beim Neustart, ein neuer Plan beginnt mit Terminen
+  assert.equal((await req('PUT', `/api/plans/${p.id}`, { plan: dl })).statusCode, 200);
+  assert.equal((await req('GET', '/api/plan')).json().calendar, false);
+  assert.equal((await view(p.id, { calendar: true })).statusCode, 200);
+  assert.deepEqual((await req('GET', `/api/plans/${p.id}/logs`)).json(), vorher);
+  await view(p.id, { calendar: false });
+  await req('POST', `/api/plans/${p.id}/restart`, { confirm: 'neustart', start: '2027-02-01' });
+  assert.equal((await req('GET', '/api/plan')).json().calendar, false);
+  await req('POST', '/api/plans', { plan: plan() });
+  assert.equal((await req('GET', '/api/plan')).json().calendar, true);
+
+  // Nur true/false und nur eigene Pläne
+  assert.equal((await view(p.id, { calendar: 'nein' })).statusCode, 400);
+  await db.query(`INSERT INTO users (email, name) VALUES ('andere@example.org', 'Andere')`);
+  const fremd = await importPlan(db, 'andere@example.org', readPlanFile(plan()));
+  assert.equal((await view(fremd, { calendar: false })).statusCode, 404);
+  assert.equal((await db.query('SELECT calendar FROM plans WHERE id = $1', [fremd])).rows[0].calendar, true);
 });

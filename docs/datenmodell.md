@@ -38,6 +38,13 @@ Plans: Der früheste liegt auf dem Startdatum. Ist das Startdatum selbst ein Tra
 die Wochentage und die Tage laufen reihum, sonst behalten sie ihren Abstand. Tage mit demselben Wochentag
 liegen so immer gleich. Ist der erste Tag in Woche 1 nicht aktiv, beginnt das Training entsprechend später.
 
+### Ansicht mit oder ohne Kalender
+
+`plans.calendar` (Standard `true`) schaltet je Plan die Anzeige um, `PUT /api/plans/:id/view`. Ohne Kalender
+zeigt die App keine Termine, sondern die Einheiten der Woche in freier Reihenfolge; die aktuelle Woche ist die
+erste mit offenen Einheiten (abgebrochen zählt als erledigt). Startdatum, `skip_dates` und `moves` bleiben
+unberührt, daher ist das Umschalten verlustfrei. Die Einstellung gehört nicht zum Austauschformat.
+
 ## Trainingsdaten
 
 `workout_logs` speichert je Einheit genau das JSON, das die Oberfläche schreibt

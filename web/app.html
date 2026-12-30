@@ -159,6 +159,17 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .rconf .go{background:var(--warn);border:0;color:var(--surface);border-radius:9px;height:40px;padding:0 14px;font-weight:600;cursor:pointer}
 .meta p.shift{color:var(--warn);font-weight:500}
 .rlist{display:grid}
+/* Ansicht ohne Kalender: Einheiten der Woche als Karten */
+.wnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wnav .tbtn,.back{padding:8px 14px;font-size:14px}
+.wnav .tbtn:disabled{opacity:.4;cursor:default}
+.back{justify-self:start}
+.ucard{padding:12px 14px 14px;display:grid;gap:8px}
+.ucard h3{margin:0;font-family:var(--f-display);font-size:21px;font-weight:700;line-height:1.1}
+.ucard ul{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:15px}
+.ucard li{display:grid;grid-template-columns:34px 1fr;gap:6px}
+.ucard li b{font-family:var(--f-display);color:var(--accent)}
+.ucard li small{display:block;color:var(--muted);font-size:13px}
 .vid{display:inline-block;margin-top:4px;font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;padding:2px 0}
 .vid:hover{text-decoration:underline}
 .pm{display:grid;gap:10px;padding:14px}
@@ -404,6 +415,7 @@ const activeIn=(D,w)=>!D.weeks||D.weeks.includes(w);
 function unitsOf(days,weeks){const u=[];for(let w=1;w<=weeks;w++)days.forEach((D,d)=>{if(activeIn(D,w))u.push({w,d})});return u}
 function setPlanDates(p){NW=p.weeks;START=fromIso(p.startDate);OFFS=offsFor(START,p.days.map(d=>d.offset));UNITS=unitsOf(p.days,NW);UIDX={};UNITS.forEach((u,k)=>{UIDX[ID(u.w,u.d)]=k})}
 const daysIn=w=>UNITS.filter(u=>u.w===w).map(u=>u.d);
+const unitName=(w,d)=>(hasCal()?'Tag ':'Einheit ')+dayNo(w,d);
 const WK=()=>Array.from({length:NW},(_,i)=>i+1);
 const isUnit=id=>UIDX[id]!==undefined;
 /* Angezeigte Nummer: Position in der Woche (der Schlüssel w<Woche>d<Tag> zählt dagegen die Einträge unter tage) */
@@ -499,14 +511,15 @@ async function flush(){if(mode==='init')return;
     catch(e){mode='offline';retryLater()}
     inflight[id]=false;if(mode==='ok'&&ver[id]!==saved[id])setTimeout(flush,400)}
   store(LKEY,logs);setStatus()}
-async function pull(){
+async function pull(){const cv=calVer;
   try{const r=await api('GET','/api/plans/'+P.id+'/logs');if(r.status===404)return dropAndReload();if(!r.ok)throw new Error(r.status);
     const d=await r.json(),cur=ID(S.w,S.d);let changed=false;
+    if(typeof d.calendar==='boolean'&&cv===calVer&&setCal(d.calendar))changed=true;
     if((d.revision||0)!==(P.revision||0))return dropAndReload();
     for(const [id,remote] of Object.entries(d.logs||{})){if(ver[id]!==undefined&&ver[id]!==saved[id])continue;
       const local=logs[id];
       if(local&&(local.updatedAt||0)>(remote.updatedAt||0)){ver[id]=(ver[id]||0)+1;continue}
-      if(!local||(remote.updatedAt||0)!==(local.updatedAt||0)){logs[id]=remote;if(id===cur)changed=true}}
+      if(!local||(remote.updatedAt||0)!==(local.updatedAt||0)){logs[id]=remote;if(id===cur||S.view==='l')changed=true}}
     Object.keys(logs).forEach(id=>{if(!(id in (d.logs||{}))&&logs[id].updatedAt)ver[id]=(ver[id]||0)+1});
     const sk=d.skips||{dates:[],updatedAt:0};
     if((sk.updatedAt||0)>(sched.updatedAt||0)){sched={reha:(sk.dates||[]).slice(),updatedAt:sk.updatedAt};store(SKEY,sched);changed=true}
@@ -525,8 +538,19 @@ window.addEventListener('online',()=>{if(P)pull()});
 /* ---------- Navigation ---------- */
 const S={w:1,d:0,view:'s'};
 function runningId(){for(const [id,L] of Object.entries(logs))if(statusOf(L)==='laeuft'&&isUnit(id))return id;return null}
+/* Ansicht je Plan: mit Terminen (Standard) oder ohne Kalender. Dann keine Daten, keine Wochentage, kein Verschieben;
+   S.view 'l' ist die Liste der Einheiten einer Woche. Termine, Ausfall und Verschiebungen bleiben gespeichert. */
+const hasCal=()=>!P||P.calendar!==false;
+let calVer=0;
+/* Erste Woche mit offenen Einheiten; abgebrochen gilt wie fertig als erledigt */
+const isOpen=(w,d)=>{const s=statusOf(logs[ID(w,d)]);return s==='offen'||s==='laeuft'};
+function currentWeek(){const u=UNITS.find(u=>isOpen(u.w,u.d));return u?u.w:NW}
+/* Nach dem Umschalten (hier oder auf einem anderen Gerät) eine passende Seite zeigen */
+function setCal(v){if(hasCal()===v)return false;P.calendar=v;store('slothly-plan',P);
+  if(S.view!=='r'){if(v){if(S.view==='l')pickToday()}else if(ID(S.w,S.d)!==runningId())S.view='l'}return true}
 function goTo(u){S.view='s';S.w=u.w;S.d=u.d}
 function pickToday(){const run=runningId();if(run)return goTo(parseId(run));
+  if(!hasCal()){S.view='l';goWeek(currentWeek());return}
   const t=today0();
   for(const u of UNITS){const {w,d}=u,L=logs[ID(w,d)],st=statusOf(L);
     if(st==='offen'&&dateOf(w,d)>=t||st!=='offen'&&shownDate(w,d).getTime()===t.getTime())return goTo(u)}
@@ -539,16 +563,16 @@ function progress(w,d){const L=logs[ID(w,d)];let tot=0,done=0;
 function dayMark(w,d){const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' <span class="ok">✓</span>':st==='laeuft'?' <span class="ok">●</span>':st==='abgebrochen'?' <span style="color:var(--warn)">✕</span>':''}
 function refreshNav(){
   let h='';for(let w=1;w<=NW;w++){let dots='';const A=daysIn(w);for(const d of A){const st=statusOf(logs[ID(w,d)]),p=progress(w,d);dots+='<i class="'+(st==='fertig'||p.tot&&p.done>=p.tot?'f':st!=='offen'||p.done?'p':'')+'"></i>'}
-    h+='<button type="button" class="wk'+(S.view==='s'&&S.w===w?' on':'')+'" data-w="'+w+'">W'+w+'<small>'+fmtD(shownDate(w,A[0]))+'</small><span class="dots">'+dots+'</span></button>'}
+    h+='<button type="button" class="wk'+(S.view!=='r'&&S.w===w?' on':'')+'" data-w="'+w+'">W'+w+'<small>'+(hasCal()?fmtD(shownDate(w,A[0])):A.filter(d=>!isOpen(w,d)).length+'/'+A.length)+'</small><span class="dots">'+dots+'</span></button>'}
   h+='<button type="button" class="wk'+(S.view==='r'?' on':'')+'" data-rules="1">§<small>Regeln</small><span class="dots"></span></button>';
   setHtml(document.getElementById('weeks'),h);
   const act=daysIn(S.w),cols='repeat('+act.length+',1fr)',dEl=document.getElementById('days');if(dEl.dataset.cols!==cols){dEl.dataset.cols=cols;dEl.style.gridTemplateColumns=cols}
-  let dh='';act.forEach(d=>{const D=DAYS[d],dt=shownDate(S.w,d);
+  setHid(dEl,!hasCal());if(hasCal()){let dh='';act.forEach(d=>{const D=DAYS[d],dt=shownDate(S.w,d);
     dh+='<button type="button" class="day'+(S.view==='s'&&S.d===d?' on':'')+'" data-d="'+d+'"><b>'+wdOf(dt)+' '+fmtD(dt)+dayMark(S.w,d)+'</b><small>'+esc(D.title)+'</small></button>'});
-  setHtml(dEl,dh);
+  setHtml(dEl,dh)}
   const pb=document.getElementById('pbar');if(pb){const p=progress(S.w,S.d);const wv=(p.tot?p.done/p.tot*100:0)+'%';if(pb.style.width!==wv)pb.style.width=wv;setTxt(document.getElementById('plbl'),p.done+' / '+p.tot+' Sätze')}}
 document.getElementById('weeks').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;
-  if(b.dataset.rules)S.view='r';else{S.view='s';goWeek(+b.dataset.w)}renderMain();window.scrollTo(0,0)});
+  if(b.dataset.rules)S.view='r';else{S.view=hasCal()?'s':'l';goWeek(+b.dataset.w)}renderMain();window.scrollTo(0,0)});
 document.getElementById('days').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;S.view='s';S.d=+b.dataset.d;renderMain();window.scrollTo(0,0)});
 /* Laufende Einheit in der Kopfzeile (#12) */
 function refreshRun(){const c=document.getElementById('runchip'),id=runningId();
@@ -566,7 +590,7 @@ function sessBox(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
   const other=runningId();
   if(st==='offen'){
     if(sessUI==='switch'&&other&&other!==id){const o=parseId(other),oL=logs[other];
-      return '<div class="warnbox"><span>Die Einheit W'+o.w+' Tag '+dayNo(o.w,o.d)+' läuft noch (seit '+hhmm(oL.startedAt)+').</span><div class="sbtns"><button type="button" class="go" data-act="sw-finish">Jene beenden und hier starten</button><button type="button" class="tbtn" data-act="ui-close">Abbrechen</button></div></div>'}
+      return '<div class="warnbox"><span>Die Einheit W'+o.w+' '+unitName(o.w,o.d)+' läuft noch (seit '+hhmm(oL.startedAt)+').</span><div class="sbtns"><button type="button" class="go" data-act="sw-finish">Jene beenden und hier starten</button><button type="button" class="tbtn" data-act="ui-close">Abbrechen</button></div></div>'}
     return '<button type="button" class="go wide" data-act="s-start">Training starten</button>'}
   if(st==='laeuft'){
     const stale=Date.now()-L.startedAt>3*3600e3||iso(new Date(L.startedAt))!==iso(new Date());
@@ -600,7 +624,7 @@ function finishBox(w,d,L){const p=progress(w,d),open=openEx(w,d,L);
 
 /* ---------- Verschieben (#6) ---------- */
 let moveUI=false;
-function moveBox(w,d){const id=ID(w,d),L=logs[id],st=statusOf(L);if(st==='fertig'||st==='abgebrochen')return '';
+function moveBox(w,d){if(!hasCal())return '';const id=ID(w,d),L=logs[id],st=statusOf(L);if(st==='fertig'||st==='abgebrochen')return '';
   const planned=plannedDate(w,d),mv=moves.map[id];
   let h='';
   if(isIso(mv))h+='<div class="sinfo"><span>Verschoben auf <b>'+fmtDL(fromIso(mv))+'</b> (geplant '+wdOf(planned)+' '+fmtD(planned)+')</span><span class="sbtns"><button type="button" class="tbtn" data-act="mv-undo">Verschiebung aufheben</button></span></div>';
@@ -622,12 +646,27 @@ function lastFor(d,b,w){for(let x=w-1;x>=1;x--){const L=logs[ID(x,d)];const E=L&
   if(E&&E.sets&&E.sets.some(s=>s&&(s.kg||s.r||s.t||s.band)))return{w:x,sets:E.sets.filter(s=>s&&(s.kg||s.r||s.t||s.band))}}return null}
 function checkItem(attrs,on,text,sub,q){return '<button type="button" class="ci'+(on?' on':'')+'" '+attrs+'><span class="tick">'+TICK+'</span><span class="tx">'+esc(text)+(q?'<a class="vid" href="'+vidUrl(q)+'" target="_blank" rel="noopener">▶</a>':'')+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></button>'}
 function groupsOf(D){const gs=[];D.ex.forEach(e=>{const g=e.b==='A+'?'A':e.b[0];let G=gs.find(x=>x.g===g);if(!G){G={g,ex:[]};gs.push(G)}G.ex.push(e)});return gs}
-function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),dt=shownDate(w,d),sh=isIso(L.doneOn)||moves.map[id]?0:shiftOf(w,d);
-  let h='<div class="meta"><div><span class="phase">Woche '+w+' · '+esc(PHASE[w-1]||'')+'</span><h2>Tag '+dayNo(w,d)+' · '+esc(D.title)+'</h2></div>'+
-   '<p>'+wdOf(dt)+', '+fmtD(dt)+dt.getFullYear()+(P.dayNote?' · '+esc(P.dayNote):'')+'</p>'+
+/* Ohne Kalender: alle Einheiten der Woche mit ihren Übungen, Reihenfolge frei */
+function renderWeek(){const w=S.w,A=daysIn(w),done=A.filter(d=>!isOpen(w,d)).length,cw=currentWeek();
+  let h='<div class="meta"><div><span class="phase">'+esc(P.name)+(w===cw?' · Aktuelle Woche':'')+'</span><h2>Woche '+w+(PHASE[w-1]?' · '+esc(PHASE[w-1]):'')+'</h2></div>'+
+    '<p>'+done+' von '+A.length+' Einheiten erledigt. Die Reihenfolge ist frei.</p>'+
+    '<div class="wnav"><button type="button" class="tbtn" data-act="wgo" data-v="'+(w-1)+'"'+(w>1?'':' disabled')+'>‹ Vorige</button><button type="button" class="tbtn" data-act="wgo" data-v="'+(w+1)+'"'+(w<NW?'':' disabled')+'>Nächste ›</button>'+
+      (w!==cw?'<button type="button" class="tbtn" data-act="wgo" data-v="'+cw+'">Zur aktuellen Woche</button>':'')+'</div></div>';
+  A.forEach(d=>{const D=DAYS[d],st=statusOf(logs[ID(w,d)]),p=progress(w,d),SB=D.skillBlock;
+    const badge=st==='fertig'?'<span class="badge ok">fertig</span>':st==='laeuft'?'<span class="badge run">läuft</span>':st==='abgebrochen'?'<span class="badge ab">abgebrochen</span>':'';
+    h+='<section class="box"><div class="ucard"><div><span class="phase">'+unitName(w,d)+'</span> '+badge+'<h3>'+esc(D.title)+'</h3></div><ul>'+
+      (SB?'<li><b>S</b><span>Skill: '+esc(SB.title)+(SB.dur?'<small>'+esc(SB.dur)+'</small>':'')+'</span></li>':'')+
+      D.ex.map(e=>'<li><b>'+esc(e.b)+'</b><span>'+esc(e.n)+'<small>'+esc(rx(e,w).t)+'</small></span></li>').join('')+'</ul>'+
+      (p.done?'<span class="muted" style="font-size:13px">'+p.done+' / '+p.tot+' Sätze</span>':'')+
+      '<div class="sbtns">'+(st==='offen'?'<button type="button" class="go" data-act="ustart" data-d="'+d+'">Training starten</button>':'')+
+      '<button type="button" class="'+(st==='laeuft'?'go':'tbtn')+'" data-act="uopen" data-d="'+d+'">'+(st==='laeuft'?'Weiter trainieren':'Ansehen')+'</button></div></div></section>'});
+  return h}
+function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),cal=hasCal(),dt=shownDate(w,d),sh=!cal||isIso(L.doneOn)||moves.map[id]?0:shiftOf(w,d);
+  let h='<div class="meta">'+(cal?'':'<button type="button" class="tbtn back" data-act="list">‹ Alle Einheiten der Woche '+w+'</button>')+'<div><span class="phase">Woche '+w+' · '+esc(PHASE[w-1]||'')+'</span><h2>'+unitName(w,d)+' · '+esc(D.title)+'</h2></div>'+
+   (cal?'<p>'+wdOf(dt)+', '+fmtD(dt)+dt.getFullYear()+(P.dayNote?' · '+esc(P.dayNote):'')+'</p>':P.dayNote?'<p>'+esc(P.dayNote)+'</p>':'')+
    (sh?'<p class="shift">Wegen Ausfall um '+sh+' Termin'+(sh>1?'e':'')+' verschoben</p>':'')+
    '<div class="sess" id="sessbox">'+sessBox(w,d)+'</div>'+
-   '<div class="sess" id="movebox">'+moveBox(w,d)+'</div>'+
+   (cal?'<div class="sess" id="movebox">'+moveBox(w,d)+'</div>':'')+
    '<div class="bar"><i id="pbar"></i></div><div class="barlbl"><span>Fortschritt</span><span id="plbl"></span></div></div>';
   if(D.warm&&D.warm.length){h+='<section class="box"><div class="boxh"><h3>Aufwärmen</h3><span>je 1 Runde</span></div><div class="checks">';
     D.warm.forEach((t,i)=>{h+=checkItem('data-act="warm" data-i="'+i+'"',L.warm[i],t)});h+='</div></section>'}
@@ -734,7 +773,8 @@ const HOWTO=[
   ['Verschieben','„Einheit verschieben“: entweder nur diese Einheit auf einen anderen Tag legen oder diese und alle folgenden rücken einen Termin weiter. Zurücknehmen geht hier unter Regeln.'],
   ['Ohne Netz','Alles wird sofort auf dem Gerät gespeichert und übertragen, sobald wieder Verbindung da ist. Der Punkt oben rechts zeigt den Stand.'],
   ['Neuer Plan','Weiter unten unter „Pläne“: Vorlage herunterladen, ausfüllen (lassen) und hochladen.']];
-function howtoBox(){return '<section class="box"><details class="howto"><summary><h3>So funktioniert’s</h3><span class="chev">›</span></summary><dl>'+HOWTO.map(([t,d])=>'<div><dt>'+t+'</dt><dd>'+d+'</dd></div>').join('')+'</dl></details></section>'}
+const HOWTO_NOCAL=['Ohne Kalender','Die Liste zeigt alle Einheiten der Woche, starten geht in beliebiger Reihenfolge. Die aktuelle Woche ist die erste mit offenen Einheiten; oben oder mit „Vorige/Nächste“ blättern. Eine Einheit, die du auslässt: starten und „Abbrechen“, dann zählt sie als erledigt.'];
+function howtoBox(){const H=hasCal()?HOWTO:HOWTO.map(x=>x[0]==='Verschieben'?HOWTO_NOCAL:x);return '<section class="box"><details class="howto"><summary><h3>So funktioniert’s</h3><span class="chev">›</span></summary><dl>'+H.map(([t,d])=>'<div><dt>'+t+'</dt><dd>'+d+'</dd></div>').join('')+'</dl></details></section>'}
 function renderRules(){
   const t=(rows,head)=>'<div class="tw"><table><thead><tr>'+head.map(x=>'<th>'+md(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+md(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   const mark=(w,d)=>{const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' ✓':st==='laeuft'?' ●':st==='abgebrochen'?' ✕':''};
@@ -749,16 +789,18 @@ function renderRules(){
   const sec=r=>'<section class="box"><h3>'+md(r.title||'')+'</h3>'+(r.table?t(r.table.rows||[],r.table.head||[]):'')+
     (r.p||[]).map(x=>'<p>'+md(x)+'</p>').join('')+(r.ul&&r.ul.length?'<ul>'+r.ul.map(x=>'<li>'+md(x)+'</li>').join('')+'</ul>':'')+'</section>';
   return '<div class="rules">'+
-  '<div class="meta"><div><span class="phase">'+esc(P.name)+' · '+fmtD(st)+'–'+fmtD(end)+end.getFullYear()+'</span><h2>Regeln & Wochenaufbau</h2></div>'+(P.intro?'<p>'+md(P.intro)+'</p>':'')+'</div>'+
+  '<div class="meta"><div><span class="phase">'+esc(P.name)+' · '+(hasCal()?fmtD(st)+'–'+fmtD(end)+end.getFullYear():NW+' Wochen')+'</span><h2>Regeln & Wochenaufbau</h2></div>'+(P.intro?'<p>'+md(P.intro)+'</p>':'')+'</div>'+
   howtoBox()+(P.rules||[]).map(sec).join('')+
-  '<section class="box"><h3>Termine</h3>'+t(dates,['Woche',...Array.from({length:cols},(_,i)=>'Tag '+(i+1))])+'</section>'+
-  '<section class="box"><h3>Ausgefallene und verschobene Termine</h3>'+rl+ml+'</section>'+
+  calBox()+(hasCal()?'<section class="box"><h3>Termine</h3>'+t(dates,['Woche',...Array.from({length:cols},(_,i)=>'Tag '+(i+1))])+'</section>'+
+  '<section class="box"><h3>Ausgefallene und verschobene Termine</h3>'+rl+ml+'</section>':'')+
   planManager()+(ME.role==='admin'?adminBox():'')+accountBox()+'</div>'}
+function calBox(){const c=hasCal();return '<section class="box"><h3>Ansicht</h3><p>'+(c?'<b>Mit Terminen:</b> Jede Einheit hat ein Datum und lässt sich verschieben.':'<b>Ohne Kalender:</b> Eine Liste der Einheiten je Woche, frei in der Reihenfolge.')+' Umschalten geht jederzeit, Einträge und Termine bleiben erhalten.</p>'+
+  '<div class="sbtns" style="padding:0"><button type="button" class="tbtn'+(c?' on':'')+'" data-act="cal" data-v="1" aria-pressed="'+c+'">Mit Terminen</button><button type="button" class="tbtn'+(c?'':' on')+'" data-act="cal" data-v="0" aria-pressed="'+!c+'">Ohne Kalender</button></div></section>'}
 function accountBox(){return '<section class="box"><h3>Konto</h3><p>Angemeldet als '+esc(ME.name)+' ('+esc(ME.email)+')'+(ME.role==='admin'?' · Admin':'')+'.</p>'+
    '<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="tbtn" href="/api/export" download>Daten exportieren</a><button type="button" class="tbtn" data-act="logout">Abmelden</button></div>'+
    '<p style="font-size:12px;color:var(--muted)">Slothly '+VERSION+'</p></section>'}
-function renderMain(){const m=document.getElementById('main');sessUIGuard();m.innerHTML=S.view==='r'?renderRules():renderSession();refreshNav();refreshRun();
-  if(S.view==='r'){loadPlanList();if(ME.role==='admin')loadUsers()}else markNext(false)}
+function renderMain(){const m=document.getElementById('main');sessUIGuard();m.innerHTML=S.view==='r'?renderRules():S.view==='l'?renderWeek():renderSession();refreshNav();refreshRun();
+  if(S.view==='r'){loadPlanList();if(ME.role==='admin')loadUsers()}else if(S.view==='s')markNext(false)}
 let lastView='';function sessUIGuard(){const k=S.view+ID(S.w,S.d);if(k!==lastView){sessUI=null;moveUI=false;lastView=k}}
 
 /* Pläne: Vorlage, Download, Hochladen (neu oder ersetzen, #2), Zyklen */
@@ -782,7 +824,7 @@ function upWithStart(){const v=(document.getElementById('upstart')||{}).value;if
 async function loadPlanList(){const el=document.getElementById('plist');if(!el)return;
   try{const r=await api('GET','/api/plans');const d=await r.json();PLANS=d.plans;
     el.innerHTML=PLANS.length?'<b style="font-size:14px">Deine Zyklen</b>'+PLANS.map(x=>
-      '<div class="prow"><div class="rrow"><span>'+esc(x.name)+'<small>ab '+dmy(x.start)+' · '+x.weeks+' Wochen · '+x.sessions+' Einheiten</small></span>'+
+      '<div class="prow"><div class="rrow"><span>'+esc(x.name)+'<small>'+(x.calendar===false?'':'ab '+dmy(x.start)+' · ')+x.weeks+' Wochen · '+x.sessions+' Einheiten</small></span>'+
        (x.active?'<span class="tbtn on">aktiv</span>':'<button type="button" class="tbtn" data-act="activate" data-v="'+esc(x.id)+'">aktivieren</button>')+'</div>'+
        '<div class="acts small"><button type="button" class="tbtn" data-act="pask" data-k="restart" data-v="'+esc(x.id)+'">Neu starten</button>'+
        '<button type="button" class="tbtn danger" data-act="pask" data-k="delete" data-v="'+esc(x.id)+'">Löschen</button></div>'+
@@ -801,10 +843,10 @@ function planConfirm(kind,id,step){
      :'<div class="rconf"><span><b>Wirklich endgültig löschen?</b> Das lässt sich nicht rückgängig machen.</span>'+
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="delete" data-v="'+esc(id)+'">Ja, „'+esc(x.name)+'“ endgültig löschen</button>'+cancel+'</div></div>';
   else el.innerHTML=step===1
-     ?'<div class="rconf"><span><b>„'+esc(x.name)+'“ neu starten?</b> Der Plan bleibt, aber '+lost+', alle Ausfalltage und Verschiebungen werden gelöscht. Woche 1 beginnt am gewählten Tag.</span>'+
-       startInput('pstart',iso(today0()))+(P&&P.id===id?'<span class="muted" id="pstart-t">'+esc(startText(iso(today0()),DAYS,NW))+'</span>':'')+
+     ?'<div class="rconf"><span><b>„'+esc(x.name)+'“ neu starten?</b> Der Plan bleibt, aber '+lost+', alle Ausfalltage und Verschiebungen werden gelöscht.'+(x.calendar===false?'':' Woche 1 beginnt am gewählten Tag.')+'</span>'+
+       (x.calendar===false?'':startInput('pstart',iso(today0())))+(P&&P.id===id&&x.calendar!==false?'<span class="muted" id="pstart-t">'+esc(startText(iso(today0()),DAYS,NW))+'</span>':'')+
        '<div class="btns"><button type="button" class="go" data-act="pstep" data-k="restart" data-v="'+esc(id)+'">Weiter</button>'+cancel+exp+'</div></div>'
-     :'<div class="rconf"><span><b>Wirklich neu starten?</b> '+(n?'Die '+n+' Einheit'+(n===1?'':'en')+' sind danach weg, das lässt sich nicht rückgängig machen. ':'')+'Neuer Start: <b>'+dmy(el.dataset.start)+'</b>.</span>'+
+     :'<div class="rconf"><span><b>Wirklich neu starten?</b> '+(n?'Die '+n+' Einheit'+(n===1?'':'en')+' sind danach weg, das lässt sich nicht rückgängig machen. ':'')+(x.calendar===false?'':'Neuer Start: <b>'+dmy(el.dataset.start)+'</b>.')+'</span>'+
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="restart" data-v="'+esc(id)+'">Ja, endgültig neu starten</button>'+cancel+'</div></div>';
   el.scrollIntoView({block:'nearest'})}
 async function planDo(kind,id,btn){btn.disabled=true;const el=document.querySelector('.pconf[data-for="'+id+'"]');
@@ -1156,7 +1198,7 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
     const plan=upWithStart();if(!plan)return;b.disabled=true;savePlanSwitch(async()=>{const r=await api('PUT','/api/plans/'+P.id,{plan,force:!!ok});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Ersetzen fehlgeschlagen');throw new Error('x')}try{localStorage.removeItem('slothly-plan')}catch(e){}}).catch(()=>{b.disabled=false});return}
   if(a==='pask'){planConfirm(b.dataset.k,b.dataset.v,1);return}
   if(a==='pstep'){const el=document.querySelector('.pconf[data-for="'+b.dataset.v+'"]');
-    if(b.dataset.k==='restart'){const v=document.getElementById('pstart').value;if(!isIso(v))return;el.dataset.start=v}
+    if(b.dataset.k==='restart'){const v=(document.getElementById('pstart')||{value:iso(today0())}).value;if(!isIso(v))return;el.dataset.start=v}
     planConfirm(b.dataset.k,b.dataset.v,2);return}
   if(a==='pdo'){planDo(b.dataset.k,b.dataset.v,b);return}
   if(a==='pcancel'){document.querySelectorAll('.pconf').forEach(x=>x.innerHTML='');return}
@@ -1179,6 +1221,14 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
           const d=await r.json();if(!r.ok)throw new Error(d.message);m.className='msg ok';m.textContent='Angelegt'+(d.mailed?', Einladung verschickt.':'.');document.getElementById('na-name').value='';document.getElementById('na-mail').value='';await loadUsers()}
         catch(e){if(e.message!=='401'){m.className='msg err';m.textContent=e.message}}return}
     }catch(e){}return}
+  /* Ansicht ohne Kalender */
+  if(a==='cal'){const v=b.dataset.v==='1';if(v===hasCal())return;b.disabled=true;
+    try{const r=await api('PUT','/api/plans/'+P.id+'/view',{calendar:v});if(!r.ok)throw new Error(r.status);calVer++;setCal(v);renderMain();toast(v?'Ansicht mit Terminen':'Ansicht ohne Kalender')}
+    catch(e){b.disabled=false;if(e.message!=='401')toast('Umschalten braucht eine Verbindung')}return}
+  if(a==='wgo'){goWeek(+b.dataset.v);renderMain();window.scrollTo(0,0);return}
+  if(a==='list'){S.view='l';renderMain();window.scrollTo(0,0);return}
+  if(a==='uopen'||a==='ustart'){goTo({w:S.w,d:+b.dataset.d});renderMain();window.scrollTo(0,0);
+    if(a==='ustart'){const go=document.querySelector('[data-act="s-start"]');if(go)go.click()}return}
   /* Termine */
   if(a==='unreha'){sched.reha=sched.reha.filter(x=>x!==b.dataset.v);touchSched();return}
   if(a==='mv-open'){moveUI=true;document.getElementById('movebox').innerHTML=moveBox(S.w,S.d);moveWarn();return}

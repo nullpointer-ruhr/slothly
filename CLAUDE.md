@@ -43,6 +43,7 @@ TS constraints (from tsconfig): `erasableSyntaxOnly` means no enums, namespaces 
 
 - **Rendering:** `renderMain()` rebuilds `#main` from global state. Events are delegated through `data-act` attributes. Escape all plan and user text with `esc()`.
 - **iOS keyboard (`#9`):** any DOM change in fixed/sticky elements can make Safari scroll the page while typing. Update those only through `setTxt`/`setHtml`/`setCls`/`setHid`/`setBar`, which write only when the value changed.
+- **Views:** `S.view` is `s` (session), `r` (rules) or `l` (week list, only without calendar). `plans.calendar` switches a plan to the view without dates; check `hasCal()` before showing any date, weekday or move/skip UI. It is display only: never change `skips`, `moves` or the start date because of it.
 - **Log entries are keyed by block label** (`ex.<Label>`), and sessions by `w<week>d<day>`. New fields in the log JSON need no schema change, but the views and `docs/datenmodell.md` must follow if they should be queryable.
 
 ## Privacy
