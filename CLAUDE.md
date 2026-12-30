@@ -19,7 +19,7 @@ node src/cli.ts migrate | add-user | import-plan | import-logs | login-link | us
 
 Running locally needs `DATABASE_URL` and `PUBLIC_ORIGIN`. Postgres 16 runs in Docker (see README "Lokal entwickeln"). Without SMTP settings no mail is sent; get a login link with `node src/cli.ts login-link <email>`.
 
-**The API tests run `DROP SCHEMA public CASCADE` on `TEST_DATABASE_URL`.** Always point it at a throwaway database such as `slothly_test`, never at the dev DB. CI runs typecheck and test with Postgres 16 (`.github/workflows/ci.yml`). Pushes to `main` and `v*` tags also publish the container image to GHCR (`image.yml`).
+**The API tests run `DROP SCHEMA public CASCADE` on `TEST_DATABASE_URL`.** Always point it at a throwaway database such as `slothly_test`, never at the dev DB. The database must already exist (`docker exec slothly-pg createdb -U slothly slothly_test`). CI runs typecheck and test with Postgres 16 (`.github/workflows/ci.yml`). Pushes to `main` and `v*` tags also publish the container image to GHCR (`image.yml`).
 
 TS constraints (from tsconfig): `erasableSyntaxOnly` means no enums, namespaces or parameter properties. Imports use explicit `.ts` extensions, and `verbatimModuleSyntax` means type-only imports need `import type`.
 
@@ -35,7 +35,9 @@ TS constraints (from tsconfig): `erasableSyntaxOnly` means no enums, namespaces 
 
 `derive.ts` derives display details from free-text plan fields (pause seconds, captured fields/time mode/weight reference, skill block). Explicit fields in the plan always take precedence. Comments reference GitHub issue numbers (`#4`, `#7` …).
 
-**Logs and sync:** each session (week × day) is one JSON document in `workout_logs`, written verbatim from the UI. The `set_logs` view flattens it for SQL analysis. Saves are last-writer-wins by client `updatedAt`: a stale write gets 409 with the server copy. Plans carry a `revision`, and requests pass `?rev=`; restarting a cycle bumps it (replacing a plan does not), and a mismatch returns 409 `{reload:true}`, on which the client drops its local copy and reloads. Skips and moves follow the same pattern.
+**Start date:** a plan can start on any weekday. The rule that maps training days to dates exists twice and must stay identical: `dayOffsets` in `planfile.ts` (preview) and `offsFor` in `web/app.html` (calendar).
+
+**Logs and sync:** each session (week × day) is one JSON document in `workout_logs`, written verbatim from the UI. The `set_logs` view flattens it for SQL analysis. Saves are last-writer-wins by client `updatedAt`: a stale write gets 409 with the server copy. Plans carry a `revision`, and requests pass `?rev=`; restarting a cycle deletes the plan's logs and bumps it (replacing a plan does neither), and a mismatch returns 409 `{reload:true}`, on which the client drops its local copy and reloads. Skips and moves follow the same pattern.
 
 **Frontend** (`web/app.html`, `web/login.html`): one HTML file per page, vanilla JS, no framework or build. It caches the plan and logs in `localStorage` (`slothly-*` keys) to work offline. `web.ts` serves the pages with a strict CSP: inline `<script>` blocks are allowed through SHA-256 hashes computed at load time, so no external sources, no inline event handlers (`onclick=`) and no `<script src>` to other hosts. Fonts come locally from `@fontsource`. `__ICONV__` in HTML is replaced with a content hash of the icons for cache busting. Pages are read once at startup, so restart the server after editing `web/`.
 

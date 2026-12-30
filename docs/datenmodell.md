@@ -18,7 +18,7 @@ users ─┬─ sessions, login_tokens
 | `plans` | Ein Zyklus eines Nutzers: Name, Startdatum, Wochenzahl, Wochenbezeichnungen, Topsatz-Woche, Regeltext, ausgefallene Termine. Pro Nutzer ist genau ein Plan aktiv. |
 | `schemes` | Sätze und Ziel-RPE je Woche, z. B. `SH = [[3,"7"],[4,"7"],[4,"7"],[4,"7–8"],[3,"8"],[2,"6"]]`. Mehrere Übungen teilen sich ein Schema. |
 | `plan_days` | Tag 1–3 mit Wochentag (0 = Mo), Aufwärmen, Skill, Cool-down, Hinweisen, Blocknamen. |
-| `plan_slots` | Position im Tag: Label (`A`, `A+`, `B1` …), Übung, Kadenz, Startgewicht, Pause, Schema, Darstellung (`standard`, `per_pause`, `circuit`, `rounds`), Wdh.-Bereich, Seite, Aufwärmsätze, Topsatz, Deckel-Hinweis. |
+| `plan_slots` | Position im Tag: Label (`A`, `A+`, `B1` …), Übung, Kadenz, Startgewicht, Pause, Schema, Darstellung (`standard`, `per_pause`, `circuit`, `rounds`, `tabata`), Wdh.-Bereich, Seite, Aufwärmsätze, Topsatz, Deckel-Hinweis. |
 
 Ein neuer Zyklus ist ein neuer Plan (Import, dann aktiv). Alte Pläne und ihre Logs bleiben
 unverändert, damit Verläufe über Zyklen hinweg stimmen.
