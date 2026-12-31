@@ -14,12 +14,12 @@ npm run typecheck              # tsc --noEmit over src/ and test/
 npm test                       # all tests, sequential; needs TEST_DATABASE_URL
 node --test test/derive.test.ts                          # one file (derive and termine need no DB)
 node --test --test-name-pattern='Pausen' test/derive.test.ts   # one test by name
-node src/cli.ts migrate | add-user | import-plan | import-logs | login-link | users | export
+node src/cli.ts migrate | add-user | set-role | disable-user | import-plan | import-logs | login-link | users | export
 ```
 
-Running locally needs `DATABASE_URL` and `PUBLIC_ORIGIN`. Postgres 16 runs in Docker (see README "Lokal entwickeln"). Without SMTP settings no mail is sent; get a login link with `node src/cli.ts login-link <email>`.
+Running locally needs `DATABASE_URL` and `PUBLIC_ORIGIN`. Postgres 16 runs in Docker (see README "Lokal entwickeln"). Without SMTP settings no mail is sent; get a login link with `node src/cli.ts login-link <email>`. `add-user` always creates a normal user; make the first admin with `node src/cli.ts set-role <email> admin`.
 
-**The API tests run `DROP SCHEMA public CASCADE` on `TEST_DATABASE_URL`.** Always point it at a throwaway database such as `slothly_test`, never at the dev DB. The database must already exist (`docker exec slothly-pg createdb -U slothly slothly_test`). CI runs typecheck and test with Postgres 16 (`.github/workflows/ci.yml`). Pushes to `main` and `v*` tags also publish the container image to GHCR (`image.yml`).
+**The API tests run `DROP SCHEMA public CASCADE` on `TEST_DATABASE_URL`.** This applies to every test file except `derive` and `termine`, even when run alone. They share one database, so never run them in parallel against the same one. Always point it at a throwaway database such as `slothly_test`, never at the dev DB. The database must already exist (`docker exec slothly-pg createdb -U slothly slothly_test`). CI runs typecheck and test with Postgres 16 (`.github/workflows/ci.yml`). Pushes to `main` and `v*` tags also publish the container image to GHCR (`image.yml`).
 
 TS constraints (from tsconfig): `erasableSyntaxOnly` means no enums, namespaces or parameter properties. Imports use explicit `.ts` extensions, and `verbatimModuleSyntax` means type-only imports need `import type`.
 
@@ -43,7 +43,7 @@ TS constraints (from tsconfig): `erasableSyntaxOnly` means no enums, namespaces 
 
 - **Rendering:** `renderMain()` rebuilds `#main` from global state. Events are delegated through `data-act` attributes. Escape all plan and user text with `esc()`.
 - **iOS keyboard (`#9`):** any DOM change in fixed/sticky elements can make Safari scroll the page while typing. Update those only through `setTxt`/`setHtml`/`setCls`/`setHid`/`setBar`, which write only when the value changed.
-- **Views:** `S.view` is `s` (session), `r` (rules) or `l` (week list, only without calendar). `plans.calendar` switches a plan to the view without dates; check `hasCal()` before showing any date, weekday or move/skip UI. It is display only: never change `skips`, `moves` or the start date because of it.
+- **Views:** `S.view` is `s` (session), `r` (rules) or `l` (week list, only without calendar). `plans.calendar` (set through `PUT /api/plans/:id/view`) switches a plan to the view without dates; check `hasCal()` before showing any date, weekday or move/skip UI. It is display only: never change `skips`, `moves` or the start date because of it.
 - **Log entries are keyed by block label** (`ex.<Label>`), and sessions by `w<week>d<day>`. New fields in the log JSON need no schema change, but the views and `docs/datenmodell.md` must follow if they should be queryable.
 
 ## Privacy

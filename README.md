@@ -85,9 +85,10 @@ node src/cli.ts import-plan ich@example.org seed/vorlage.json
 npm start            # dann: node src/cli.ts login-link ich@example.org
 ```
 
-Tests (leeren die angegebene Datenbank):
+Tests (leeren die angegebene Datenbank, daher eine eigene anlegen):
 
 ```bash
+docker exec slothly-pg createdb -U slothly slothly_test   # einmalig
 TEST_DATABASE_URL=postgres://slothly:slothly@localhost:5432/slothly_test npm test
 ```
 
