@@ -159,6 +159,17 @@ section.box{background:var(--surface);border:1px solid var(--line);border-radius
 .rconf .go{background:var(--warn);border:0;color:var(--surface);border-radius:9px;height:40px;padding:0 14px;font-weight:600;cursor:pointer}
 .meta p.shift{color:var(--warn);font-weight:500}
 .rlist{display:grid}
+/* Ansicht ohne Kalender: Einheiten der Woche als Karten */
+.wnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.wnav .tbtn,.back{padding:8px 14px;font-size:14px}
+.wnav .tbtn:disabled{opacity:.4;cursor:default}
+.back{justify-self:start}
+.ucard{padding:12px 14px 14px;display:grid;gap:8px}
+.ucard h3{margin:0;font-family:var(--f-display);font-size:21px;font-weight:700;line-height:1.1}
+.ucard ul{margin:0;padding:0;list-style:none;display:grid;gap:4px;font-size:15px}
+.ucard li{display:grid;grid-template-columns:34px 1fr;gap:6px}
+.ucard li b{font-family:var(--f-display);color:var(--accent)}
+.ucard li small{display:block;color:var(--muted);font-size:13px}
 .vid{display:inline-block;margin-top:4px;font-size:13px;font-weight:600;color:var(--accent);text-decoration:none;padding:2px 0}
 .vid:hover{text-decoration:underline}
 .pm{display:grid;gap:10px;padding:14px}
@@ -371,8 +382,8 @@ body.kb header{position:static}
    Plan aus der API, Einträge je Einheit als ein Dokument (offline-fähig),
    Uhr (Pause, Stoppuhr, Timer, Intervall, AMRAP, EMOM, For Time), Trainingsstatus, Verschieben, Verwaltung.
    ====================================================================== */
-const VERSION='0.3.1';
-let P=null,DAYS=[],PHASE=[],START=null,NW=6,ND=3,OFFS=[0,2,4];
+const VERSION='0.4.0';
+let P=null,DAYS=[],PHASE=[],START=null,NW=6,OFFS=[],UNITS=[],UIDX={};
 const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const md=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
@@ -397,18 +408,32 @@ function fmtClock(s){s=Math.max(0,Math.round(s));const h=Math.floor(s/3600),m=Ma
 /* Abstände der Trainingstage zum Start (gleich in src/planfile.ts, dayOffsets). Montag: Wochentage wie im Plan.
    Sonst liegt Tag 1 auf dem Start: Trainingstag -> Wochentage bleiben, Woche läuft reihum; sonst rücken alle mit. */
 function offsFor(start,offs){const s=(start.getDay()+6)%7;if(!s)return offs;
-  if(offs.includes(s))return offs.map(o=>(o-s+7)%7).sort((a,b)=>a-b);const f=Math.min(...offs);return offs.map(o=>o-f)}
+  const D=[...new Set(offs)].sort((a,b)=>a-b),at=D.includes(s)?D.map(o=>(o-s+7)%7).sort((a,b)=>a-b):D.map(o=>o-D[0]);return offs.map(o=>at[D.indexOf(o)])}
+/* Wechselnde Wochen: days[].weeks = Planwochen, in denen der Tag gilt (fehlt = alle). Einheiten = Woche × aktiver Tag,
+   in zeitlicher Reihenfolge (gleich in src/planfile.ts, planUnits). Nie mit fester Anzahl Tage pro Woche rechnen. */
+const activeIn=(D,w)=>!D.weeks||D.weeks.includes(w);
+function unitsOf(days,weeks){const u=[];for(let w=1;w<=weeks;w++)days.forEach((D,d)=>{if(activeIn(D,w))u.push({w,d})});return u}
+function setPlanDates(p){NW=p.weeks;START=fromIso(p.startDate);OFFS=offsFor(START,p.days.map(d=>d.offset));UNITS=unitsOf(p.days,NW);UIDX={};UNITS.forEach((u,k)=>{UIDX[ID(u.w,u.d)]=k})}
+const daysIn=w=>UNITS.filter(u=>u.w===w).map(u=>u.d);
+const unitName=(w,d)=>(hasCal()?'Tag ':'Einheit ')+dayNo(w,d);
+const WK=()=>Array.from({length:NW},(_,i)=>i+1);
+const isUnit=id=>UIDX[id]!==undefined;
+/* Angezeigte Nummer: Position in der Woche (der Schlüssel w<Woche>d<Tag> zählt dagegen die Einträge unter tage) */
+const dayNo=(w,d)=>daysIn(w).indexOf(d)+1;
+const parseId=id=>{const m=/^w(\d+)d(\d)$/.exec(id||'');return m?{w:+m[1],d:+m[2]-1}:null};
 /* Termine der ersten Woche und Ende als Text, für die Vorschau beim Hochladen und Neustarten */
-function startText(v,offs,weeks){if(!isIso(v))return 'Bitte ein Startdatum wählen.';const o=offsFor(fromIso(v),offs),at=n=>{const x=fromIso(v);x.setDate(x.getDate()+n);return x};
-  return 'Woche 1: '+o.map((n,i)=>'Tag '+(i+1)+' am '+wdOf(at(n))+' '+fmtD(at(n))).join(', ')+' · Ende '+fmtDL(at((weeks-1)*7+Math.max(...o)))}
+function startText(v,days,weeks){if(!isIso(v))return 'Bitte ein Startdatum wählen.';const o=offsFor(fromIso(v),days.map(d=>d.offset)),U=unitsOf(days,weeks),at=n=>{const x=fromIso(v);x.setDate(x.getDate()+n);return x};
+  return 'Woche 1: '+U.filter(u=>u.w===1).map((u,i)=>'Tag '+(i+1)+' am '+wdOf(at(o[u.d]))+' '+fmtD(at(o[u.d]))).join(', ')+' · Ende '+fmtDL(at((weeks-1)*7+o[U[U.length-1].d]))}
 let sched={reha:[],updatedAt:0},moves={map:{},updatedAt:0},SKEY='',MKEY='';
-function slotDate(n){const x=new Date(START);x.setDate(x.getDate()+Math.floor(n/ND)*7+OFFS[n%ND]);return x}
-function slotOf(w,d){const k=(w-1)*ND+d,R=new Set(sched.reha);let c=-1;for(let n=0;;n++){if(!R.has(iso(slotDate(n)))){c++;if(c===k)return n}}}
+/* Termin Nr. n (ab 0): die Einheiten des Plans der Reihe nach, hinter dem Planende läuft das Muster der letzten Woche weiter */
+function slotDate(n){const x=new Date(START);let u=UNITS[n];if(!u){const L=daysIn(NW),m=n-UNITS.length;u={w:NW+1+Math.floor(m/L.length),d:L[m%L.length]}}
+  x.setDate(x.getDate()+(u.w-1)*7+OFFS[u.d]);return x}
+function slotOf(w,d){const k=UIDX[ID(w,d)],R=new Set(sched.reha);let c=-1;for(let n=0;;n++){if(!R.has(iso(slotDate(n)))){c++;if(c===k)return n}}}
 function plannedDate(w,d){return slotDate(slotOf(w,d))}
 function dateOf(w,d){const m=moves.map[ID(w,d)];return isIso(m)?fromIso(m):plannedDate(w,d)}
 /* Angezeigt: tatsächlicher Trainingstag, sonst verschobener, sonst geplanter Termin */
 function shownDate(w,d){const L=logs[ID(w,d)];return L&&isIso(L.doneOn)?fromIso(L.doneOn):dateOf(w,d)}
-function shiftOf(w,d){return slotOf(w,d)-((w-1)*ND+d)}
+function shiftOf(w,d){return slotOf(w,d)-UIDX[ID(w,d)]}
 function nextFree(w,d){const R=new Set(sched.reha);let n=slotOf(w,d)+1;while(R.has(iso(slotDate(n))))n++;return slotDate(n)}
 
 /* ---------- Vorgaben ---------- */
@@ -486,14 +511,15 @@ async function flush(){if(mode==='init')return;
     catch(e){mode='offline';retryLater()}
     inflight[id]=false;if(mode==='ok'&&ver[id]!==saved[id])setTimeout(flush,400)}
   store(LKEY,logs);setStatus()}
-async function pull(){
+async function pull(){const cv=calVer;
   try{const r=await api('GET','/api/plans/'+P.id+'/logs');if(r.status===404)return dropAndReload();if(!r.ok)throw new Error(r.status);
     const d=await r.json(),cur=ID(S.w,S.d);let changed=false;
+    if(typeof d.calendar==='boolean'&&cv===calVer&&setCal(d.calendar))changed=true;
     if((d.revision||0)!==(P.revision||0))return dropAndReload();
     for(const [id,remote] of Object.entries(d.logs||{})){if(ver[id]!==undefined&&ver[id]!==saved[id])continue;
       const local=logs[id];
       if(local&&(local.updatedAt||0)>(remote.updatedAt||0)){ver[id]=(ver[id]||0)+1;continue}
-      if(!local||(remote.updatedAt||0)!==(local.updatedAt||0)){logs[id]=remote;if(id===cur)changed=true}}
+      if(!local||(remote.updatedAt||0)!==(local.updatedAt||0)){logs[id]=remote;if(id===cur||S.view==='l')changed=true}}
     Object.keys(logs).forEach(id=>{if(!(id in (d.logs||{}))&&logs[id].updatedAt)ver[id]=(ver[id]||0)+1});
     const sk=d.skips||{dates:[],updatedAt:0};
     if((sk.updatedAt||0)>(sched.updatedAt||0)){sched={reha:(sk.dates||[]).slice(),updatedAt:sk.updatedAt};store(SKEY,sched);changed=true}
@@ -511,32 +537,48 @@ window.addEventListener('online',()=>{if(P)pull()});
 
 /* ---------- Navigation ---------- */
 const S={w:1,d:0,view:'s'};
-function runningId(){for(const [id,L] of Object.entries(logs))if(statusOf(L)==='laeuft')return id;return null}
-function pickToday(){const run=runningId();if(run){const m=/^w(\d+)d(\d)$/.exec(run);S.w=+m[1];S.d=+m[2]-1;return}
+function runningId(){for(const [id,L] of Object.entries(logs))if(statusOf(L)==='laeuft'&&isUnit(id))return id;return null}
+/* Ansicht je Plan: mit Terminen (Standard) oder ohne Kalender. Dann keine Daten, keine Wochentage, kein Verschieben;
+   S.view 'l' ist die Liste der Einheiten einer Woche. Termine, Ausfall und Verschiebungen bleiben gespeichert. */
+const hasCal=()=>!P||P.calendar!==false;
+let calVer=0;
+/* Erste Woche mit offenen Einheiten; abgebrochen gilt wie fertig als erledigt */
+const isOpen=(w,d)=>{const s=statusOf(logs[ID(w,d)]);return s==='offen'||s==='laeuft'};
+function currentWeek(){const u=UNITS.find(u=>isOpen(u.w,u.d));return u?u.w:NW}
+/* Nach dem Umschalten (hier oder auf einem anderen Gerät) eine passende Seite zeigen */
+function setCal(v){if(hasCal()===v)return false;P.calendar=v;store('slothly-plan',P);
+  if(S.view!=='r'){if(v){if(S.view==='l')pickToday()}else if(ID(S.w,S.d)!==runningId())S.view='l'}return true}
+function goTo(u){S.view='s';S.w=u.w;S.d=u.d}
+function pickToday(){const run=runningId();if(run)return goTo(parseId(run));
+  if(!hasCal()){S.view='l';goWeek(currentWeek());return}
   const t=today0();
-  for(let w=1;w<=NW;w++)for(let d=0;d<ND;d++){const L=logs[ID(w,d)],st=statusOf(L);
-    if(st==='offen'&&dateOf(w,d)>=t||st!=='offen'&&shownDate(w,d).getTime()===t.getTime()){S.w=w;S.d=d;return}}
-  S.w=NW;S.d=ND-1}
+  for(const u of UNITS){const {w,d}=u,L=logs[ID(w,d)],st=statusOf(L);
+    if(st==='offen'&&dateOf(w,d)>=t||st!=='offen'&&shownDate(w,d).getTime()===t.getTime())return goTo(u)}
+  goTo(UNITS[UNITS.length-1])}
+/* Woche wechseln: derselbe Tag, sonst der andere Tag am selben Wochentag, sonst der letzte davor */
+function goWeek(w){const A=daysIn(w);S.w=w;if(A.includes(S.d))return;
+  const o=DAYS[S.d].offset,same=A.find(d=>DAYS[d].offset===o),before=A.filter(d=>DAYS[d].offset<o);S.d=same!==undefined?same:before.length?before[before.length-1]:A[0]}
 function progress(w,d){const L=logs[ID(w,d)];let tot=0,done=0;
   DAYS[d].ex.forEach(e=>{const n=rx(e,w).n;tot+=n;const E=L&&L.ex&&L.ex[e.b];if(E&&E.sets)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)done++});return{tot,done}}
 function dayMark(w,d){const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' <span class="ok">✓</span>':st==='laeuft'?' <span class="ok">●</span>':st==='abgebrochen'?' <span style="color:var(--warn)">✕</span>':''}
 function refreshNav(){
-  let h='';for(let w=1;w<=NW;w++){let dots='';for(let d=0;d<ND;d++){const st=statusOf(logs[ID(w,d)]),p=progress(w,d);dots+='<i class="'+(st==='fertig'||p.tot&&p.done>=p.tot?'f':st!=='offen'||p.done?'p':'')+'"></i>'}
-    h+='<button type="button" class="wk'+(S.view==='s'&&S.w===w?' on':'')+'" data-w="'+w+'">W'+w+'<small>'+fmtD(shownDate(w,0))+'</small><span class="dots">'+dots+'</span></button>'}
+  let h='';for(let w=1;w<=NW;w++){let dots='';const A=daysIn(w);for(const d of A){const st=statusOf(logs[ID(w,d)]),p=progress(w,d);dots+='<i class="'+(st==='fertig'||p.tot&&p.done>=p.tot?'f':st!=='offen'||p.done?'p':'')+'"></i>'}
+    h+='<button type="button" class="wk'+(S.view!=='r'&&S.w===w?' on':'')+'" data-w="'+w+'">W'+w+'<small>'+(hasCal()?fmtD(shownDate(w,A[0])):A.filter(d=>!isOpen(w,d)).length+'/'+A.length)+'</small><span class="dots">'+dots+'</span></button>'}
   h+='<button type="button" class="wk'+(S.view==='r'?' on':'')+'" data-rules="1">§<small>Regeln</small><span class="dots"></span></button>';
   setHtml(document.getElementById('weeks'),h);
-  let dh='';DAYS.forEach((D,d)=>{const dt=shownDate(S.w,d);
+  const act=daysIn(S.w),cols='repeat('+act.length+',1fr)',dEl=document.getElementById('days');if(dEl.dataset.cols!==cols){dEl.dataset.cols=cols;dEl.style.gridTemplateColumns=cols}
+  setHid(dEl,!hasCal());if(hasCal()){let dh='';act.forEach(d=>{const D=DAYS[d],dt=shownDate(S.w,d);
     dh+='<button type="button" class="day'+(S.view==='s'&&S.d===d?' on':'')+'" data-d="'+d+'"><b>'+wdOf(dt)+' '+fmtD(dt)+dayMark(S.w,d)+'</b><small>'+esc(D.title)+'</small></button>'});
-  setHtml(document.getElementById('days'),dh);
+  setHtml(dEl,dh)}
   const pb=document.getElementById('pbar');if(pb){const p=progress(S.w,S.d);const wv=(p.tot?p.done/p.tot*100:0)+'%';if(pb.style.width!==wv)pb.style.width=wv;setTxt(document.getElementById('plbl'),p.done+' / '+p.tot+' Sätze')}}
 document.getElementById('weeks').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;
-  if(b.dataset.rules)S.view='r';else{S.view='s';S.w=+b.dataset.w}renderMain();window.scrollTo(0,0)});
+  if(b.dataset.rules)S.view='r';else{S.view=hasCal()?'s':'l';goWeek(+b.dataset.w)}renderMain();window.scrollTo(0,0)});
 document.getElementById('days').addEventListener('click',ev=>{const b=ev.target.closest('button');if(!b)return;S.view='s';S.d=+b.dataset.d;renderMain();window.scrollTo(0,0)});
 /* Laufende Einheit in der Kopfzeile (#12) */
 function refreshRun(){const c=document.getElementById('runchip'),id=runningId();
   if(!id){setHid(c,true);return}const L=logs[id];setHid(c,false);if(c.dataset.id!==id)c.dataset.id=id;
   setTxt(c,'● '+fmtClock((Date.now()-(L.startedAt||Date.now()))/1000))}
-document.getElementById('runchip').addEventListener('click',ev=>{const m=/^w(\d+)d(\d)$/.exec(ev.currentTarget.dataset.id||'');if(!m)return;S.view='s';S.w=+m[1];S.d=+m[2]-1;renderMain();window.scrollTo(0,0)});
+document.getElementById('runchip').addEventListener('click',ev=>{const u=parseId(ev.currentTarget.dataset.id);if(!u)return;goTo(u);renderMain();window.scrollTo(0,0)});
 setInterval(()=>{refreshRun();const el=document.getElementById('sclock');if(el){const L=logs[ID(S.w,S.d)];if(L&&L.startedAt)setTxt(el,fmtClock((Date.now()-L.startedAt)/1000))}},1000);
 
 /* ---------- Einheit: Start, Ende, Abbruch (#12) ---------- */
@@ -547,8 +589,8 @@ function finishSession(L,at){L.status='fertig';L.finishedAt=Math.max(at,L.starte
 function sessBox(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
   const other=runningId();
   if(st==='offen'){
-    if(sessUI==='switch'&&other&&other!==id){const m=/^w(\d+)d(\d)$/.exec(other),oL=logs[other];
-      return '<div class="warnbox"><span>Die Einheit W'+m[1]+' Tag '+m[2]+' läuft noch (seit '+hhmm(oL.startedAt)+').</span><div class="sbtns"><button type="button" class="go" data-act="sw-finish">Jene beenden und hier starten</button><button type="button" class="tbtn" data-act="ui-close">Abbrechen</button></div></div>'}
+    if(sessUI==='switch'&&other&&other!==id){const o=parseId(other),oL=logs[other];
+      return '<div class="warnbox"><span>Die Einheit W'+o.w+' '+unitName(o.w,o.d)+' läuft noch (seit '+hhmm(oL.startedAt)+').</span><div class="sbtns"><button type="button" class="go" data-act="sw-finish">Jene beenden und hier starten</button><button type="button" class="tbtn" data-act="ui-close">Abbrechen</button></div></div>'}
     return '<button type="button" class="go wide" data-act="s-start">Training starten</button>'}
   if(st==='laeuft'){
     const stale=Date.now()-L.startedAt>3*3600e3||iso(new Date(L.startedAt))!==iso(new Date());
@@ -582,7 +624,7 @@ function finishBox(w,d,L){const p=progress(w,d),open=openEx(w,d,L);
 
 /* ---------- Verschieben (#6) ---------- */
 let moveUI=false;
-function moveBox(w,d){const id=ID(w,d),L=logs[id],st=statusOf(L);if(st==='fertig'||st==='abgebrochen')return '';
+function moveBox(w,d){if(!hasCal())return '';const id=ID(w,d),L=logs[id],st=statusOf(L);if(st==='fertig'||st==='abgebrochen')return '';
   const planned=plannedDate(w,d),mv=moves.map[id];
   let h='';
   if(isIso(mv))h+='<div class="sinfo"><span>Verschoben auf <b>'+fmtDL(fromIso(mv))+'</b> (geplant '+wdOf(planned)+' '+fmtD(planned)+')</span><span class="sbtns"><button type="button" class="tbtn" data-act="mv-undo">Verschiebung aufheben</button></span></div>';
@@ -596,7 +638,7 @@ function moveBox(w,d){const id=ID(w,d),L=logs[id],st=statusOf(L);if(st==='fertig
     '<label class="chk"><input type="radio" name="mvk" value="all"> Diese und alle folgenden rücken je einen Termin weiter ('+wdOf(planned)+' '+fmtD(planned)+' fällt aus, diese Einheit kommt '+wdOf(nx)+' '+fmtD(nx)+')</label>'+
     '<div class="btns"><button type="button" class="go" data-act="mv-ok">Verschieben</button><button type="button" class="tbtn" data-act="mv-close">Abbrechen</button></div></div>'}
 function moveWarn(){const el=document.getElementById('mvwarn'),v=(document.getElementById('mvd')||{}).value;if(!el)return;el.textContent='';
-  if(!isIso(v))return;for(let w=1;w<=NW;w++)for(let d=0;d<ND;d++){if(w===S.w&&d===S.d)continue;if(iso(shownDate(w,d))===v){el.textContent='Am '+fmtD(fromIso(v))+' liegt schon W'+w+' Tag '+(d+1)+' ('+DAYS[d].title+').';return}}}
+  if(!isIso(v))return;for(const {w,d} of UNITS){if(w===S.w&&d===S.d)continue;if(iso(shownDate(w,d))===v){el.textContent='Am '+fmtD(fromIso(v))+' liegt schon W'+w+' Tag '+dayNo(w,d)+' ('+DAYS[d].title+').';return}}}
 
 /* ---------- Einheit darstellen ---------- */
 const VKEY='slothly-view';let VIEW='runden';try{VIEW=localStorage.getItem(VKEY)||'runden'}catch(e){}
@@ -604,12 +646,27 @@ function lastFor(d,b,w){for(let x=w-1;x>=1;x--){const L=logs[ID(x,d)];const E=L&
   if(E&&E.sets&&E.sets.some(s=>s&&(s.kg||s.r||s.t||s.band)))return{w:x,sets:E.sets.filter(s=>s&&(s.kg||s.r||s.t||s.band))}}return null}
 function checkItem(attrs,on,text,sub,q){return '<button type="button" class="ci'+(on?' on':'')+'" '+attrs+'><span class="tick">'+TICK+'</span><span class="tx">'+esc(text)+(q?'<a class="vid" href="'+vidUrl(q)+'" target="_blank" rel="noopener">▶</a>':'')+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></button>'}
 function groupsOf(D){const gs=[];D.ex.forEach(e=>{const g=e.b==='A+'?'A':e.b[0];let G=gs.find(x=>x.g===g);if(!G){G={g,ex:[]};gs.push(G)}G.ex.push(e)});return gs}
-function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),dt=shownDate(w,d),sh=isIso(L.doneOn)||moves.map[id]?0:shiftOf(w,d);
-  let h='<div class="meta"><div><span class="phase">Woche '+w+' · '+esc(PHASE[w-1]||'')+'</span><h2>Tag '+(d+1)+' · '+esc(D.title)+'</h2></div>'+
-   '<p>'+wdOf(dt)+', '+fmtD(dt)+dt.getFullYear()+(P.dayNote?' · '+esc(P.dayNote):'')+'</p>'+
+/* Ohne Kalender: alle Einheiten der Woche mit ihren Übungen, Reihenfolge frei */
+function renderWeek(){const w=S.w,A=daysIn(w),done=A.filter(d=>!isOpen(w,d)).length,cw=currentWeek();
+  let h='<div class="meta"><div><span class="phase">'+esc(P.name)+(w===cw?' · Aktuelle Woche':'')+'</span><h2>Woche '+w+(PHASE[w-1]?' · '+esc(PHASE[w-1]):'')+'</h2></div>'+
+    '<p>'+done+' von '+A.length+' Einheiten erledigt. Die Reihenfolge ist frei.</p>'+
+    '<div class="wnav"><button type="button" class="tbtn" data-act="wgo" data-v="'+(w-1)+'"'+(w>1?'':' disabled')+'>‹ Vorige</button><button type="button" class="tbtn" data-act="wgo" data-v="'+(w+1)+'"'+(w<NW?'':' disabled')+'>Nächste ›</button>'+
+      (w!==cw?'<button type="button" class="tbtn" data-act="wgo" data-v="'+cw+'">Zur aktuellen Woche</button>':'')+'</div></div>';
+  A.forEach(d=>{const D=DAYS[d],st=statusOf(logs[ID(w,d)]),p=progress(w,d),SB=D.skillBlock;
+    const badge=st==='fertig'?'<span class="badge ok">fertig</span>':st==='laeuft'?'<span class="badge run">läuft</span>':st==='abgebrochen'?'<span class="badge ab">abgebrochen</span>':'';
+    h+='<section class="box"><div class="ucard"><div><span class="phase">'+unitName(w,d)+'</span> '+badge+'<h3>'+esc(D.title)+'</h3></div><ul>'+
+      (SB?'<li><b>S</b><span>Skill: '+esc(SB.title)+(SB.dur?'<small>'+esc(SB.dur)+'</small>':'')+'</span></li>':'')+
+      D.ex.map(e=>'<li><b>'+esc(e.b)+'</b><span>'+esc(e.n)+'<small>'+esc(rx(e,w).t)+'</small></span></li>').join('')+'</ul>'+
+      (p.done?'<span class="muted" style="font-size:13px">'+p.done+' / '+p.tot+' Sätze</span>':'')+
+      '<div class="sbtns">'+(st==='offen'?'<button type="button" class="go" data-act="ustart" data-d="'+d+'">Training starten</button>':'')+
+      '<button type="button" class="'+(st==='laeuft'?'go':'tbtn')+'" data-act="uopen" data-d="'+d+'">'+(st==='laeuft'?'Weiter trainieren':'Ansehen')+'</button></div></div></section>'});
+  return h}
+function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),cal=hasCal(),dt=shownDate(w,d),sh=!cal||isIso(L.doneOn)||moves.map[id]?0:shiftOf(w,d);
+  let h='<div class="meta">'+(cal?'':'<button type="button" class="tbtn back" data-act="list">‹ Alle Einheiten der Woche '+w+'</button>')+'<div><span class="phase">Woche '+w+' · '+esc(PHASE[w-1]||'')+'</span><h2>'+unitName(w,d)+' · '+esc(D.title)+'</h2></div>'+
+   (cal?'<p>'+wdOf(dt)+', '+fmtD(dt)+dt.getFullYear()+(P.dayNote?' · '+esc(P.dayNote):'')+'</p>':P.dayNote?'<p>'+esc(P.dayNote)+'</p>':'')+
    (sh?'<p class="shift">Wegen Ausfall um '+sh+' Termin'+(sh>1?'e':'')+' verschoben</p>':'')+
    '<div class="sess" id="sessbox">'+sessBox(w,d)+'</div>'+
-   '<div class="sess" id="movebox">'+moveBox(w,d)+'</div>'+
+   (cal?'<div class="sess" id="movebox">'+moveBox(w,d)+'</div>':'')+
    '<div class="bar"><i id="pbar"></i></div><div class="barlbl"><span>Fortschritt</span><span id="plbl"></span></div></div>';
   if(D.warm&&D.warm.length){h+='<section class="box"><div class="boxh"><h3>Aufwärmen</h3><span>je 1 Runde</span></div><div class="checks">';
     D.warm.forEach((t,i)=>{h+=checkItem('data-act="warm" data-i="'+i+'"',L.warm[i],t)});h+='</div></section>'}
@@ -716,30 +773,34 @@ const HOWTO=[
   ['Verschieben','„Einheit verschieben“: entweder nur diese Einheit auf einen anderen Tag legen oder diese und alle folgenden rücken einen Termin weiter. Zurücknehmen geht hier unter Regeln.'],
   ['Ohne Netz','Alles wird sofort auf dem Gerät gespeichert und übertragen, sobald wieder Verbindung da ist. Der Punkt oben rechts zeigt den Stand.'],
   ['Neuer Plan','Weiter unten unter „Pläne“: Vorlage herunterladen, ausfüllen (lassen) und hochladen.']];
-function howtoBox(){return '<section class="box"><details class="howto"><summary><h3>So funktioniert’s</h3><span class="chev">›</span></summary><dl>'+HOWTO.map(([t,d])=>'<div><dt>'+t+'</dt><dd>'+d+'</dd></div>').join('')+'</dl></details></section>'}
+const HOWTO_NOCAL=['Ohne Kalender','Die Liste zeigt alle Einheiten der Woche, starten geht in beliebiger Reihenfolge. Die aktuelle Woche ist die erste mit offenen Einheiten; oben oder mit „Vorige/Nächste“ blättern. Eine Einheit, die du auslässt: starten und „Abbrechen“, dann zählt sie als erledigt.'];
+function howtoBox(){const H=hasCal()?HOWTO:HOWTO.map(x=>x[0]==='Verschieben'?HOWTO_NOCAL:x);return '<section class="box"><details class="howto"><summary><h3>So funktioniert’s</h3><span class="chev">›</span></summary><dl>'+H.map(([t,d])=>'<div><dt>'+t+'</dt><dd>'+d+'</dd></div>').join('')+'</dl></details></section>'}
 function renderRules(){
   const t=(rows,head)=>'<div class="tw"><table><thead><tr>'+head.map(x=>'<th>'+md(x)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(x=>'<td>'+md(x)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
   const mark=(w,d)=>{const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' ✓':st==='laeuft'?' ●':st==='abgebrochen'?' ✕':''};
-  let dates=[];for(let w=1;w<=NW;w++)dates.push(['W'+w,...DAYS.map((_,d)=>{const x=shownDate(w,d);return wdOf(x)+' '+fmtD(x)+mark(w,d)})]);
-  const end=dateOf(NW,ND-1),st=dateOf(1,0);
+  const alt=DAYS.some(D=>D.weeks),cols=Math.max(...WK().map(w=>daysIn(w).length));   // wechselnde Wochen: Titel dazu, damit der Tag erkennbar ist
+  const dates=WK().map(w=>{const r=daysIn(w).map(d=>{const x=shownDate(w,d);return wdOf(x)+' '+fmtD(x)+(alt?' '+DAYS[d].title:'')+mark(w,d)});while(r.length<cols)r.push('–');return ['W'+w,...r]});
+  const lu=UNITS[UNITS.length-1],end=dateOf(lu.w,lu.d),st=dateOf(UNITS[0].w,UNITS[0].d);
   const rl=sched.reha.length?'<div class="rlist">'+sched.reha.map(x=>{const dt=fromIso(x);
     return '<div class="rrow"><span>'+fmtDL(dt)+'</span><button type="button" class="tbtn" data-act="unreha" data-v="'+x+'">zurücknehmen</button></div>'}).join('')+'</div>'
     :'<p>Noch keine. In einer Einheit „Einheit verschieben“ → „alle folgenden rücken weiter“ wählen.</p>';
-  const mvs=Object.entries(moves.map).filter(([,v])=>isIso(v));
-  const ml=mvs.length?'<div class="rlist">'+mvs.map(([k,v])=>{const m=/^w(\d+)d(\d)$/.exec(k);return '<div class="rrow"><span>W'+m[1]+' Tag '+m[2]+' → '+fmtDL(fromIso(v))+'</span><button type="button" class="tbtn" data-act="mv-undo" data-v="'+k+'">aufheben</button></div>'}).join('')+'</div>':'';
+  const mvs=Object.entries(moves.map).filter(([k,v])=>isIso(v)&&isUnit(k));
+  const ml=mvs.length?'<div class="rlist">'+mvs.map(([k,v])=>{const u=parseId(k);return '<div class="rrow"><span>W'+u.w+' Tag '+dayNo(u.w,u.d)+' → '+fmtDL(fromIso(v))+'</span><button type="button" class="tbtn" data-act="mv-undo" data-v="'+k+'">aufheben</button></div>'}).join('')+'</div>':'';
   const sec=r=>'<section class="box"><h3>'+md(r.title||'')+'</h3>'+(r.table?t(r.table.rows||[],r.table.head||[]):'')+
     (r.p||[]).map(x=>'<p>'+md(x)+'</p>').join('')+(r.ul&&r.ul.length?'<ul>'+r.ul.map(x=>'<li>'+md(x)+'</li>').join('')+'</ul>':'')+'</section>';
   return '<div class="rules">'+
-  '<div class="meta"><div><span class="phase">'+esc(P.name)+' · '+fmtD(st)+'–'+fmtD(end)+end.getFullYear()+'</span><h2>Regeln & Wochenaufbau</h2></div>'+(P.intro?'<p>'+md(P.intro)+'</p>':'')+'</div>'+
+  '<div class="meta"><div><span class="phase">'+esc(P.name)+' · '+(hasCal()?fmtD(st)+'–'+fmtD(end)+end.getFullYear():NW+' Wochen')+'</span><h2>Regeln & Wochenaufbau</h2></div>'+(P.intro?'<p>'+md(P.intro)+'</p>':'')+'</div>'+
   howtoBox()+(P.rules||[]).map(sec).join('')+
-  '<section class="box"><h3>Termine</h3>'+t(dates,['Woche',...DAYS.map((_,d)=>'Tag '+(d+1))])+'</section>'+
-  '<section class="box"><h3>Ausgefallene und verschobene Termine</h3>'+rl+ml+'</section>'+
+  calBox()+(hasCal()?'<section class="box"><h3>Termine</h3>'+t(dates,['Woche',...Array.from({length:cols},(_,i)=>'Tag '+(i+1))])+'</section>'+
+  '<section class="box"><h3>Ausgefallene und verschobene Termine</h3>'+rl+ml+'</section>':'')+
   planManager()+(ME.role==='admin'?adminBox():'')+accountBox()+'</div>'}
+function calBox(){const c=hasCal();return '<section class="box"><h3>Ansicht</h3><p>'+(c?'<b>Mit Terminen:</b> Jede Einheit hat ein Datum und lässt sich verschieben.':'<b>Ohne Kalender:</b> Eine Liste der Einheiten je Woche, frei in der Reihenfolge.')+' Umschalten geht jederzeit, Einträge und Termine bleiben erhalten.</p>'+
+  '<div class="sbtns" style="padding:0"><button type="button" class="tbtn'+(c?' on':'')+'" data-act="cal" data-v="1" aria-pressed="'+c+'">Mit Terminen</button><button type="button" class="tbtn'+(c?'':' on')+'" data-act="cal" data-v="0" aria-pressed="'+!c+'">Ohne Kalender</button></div></section>'}
 function accountBox(){return '<section class="box"><h3>Konto</h3><p>Angemeldet als '+esc(ME.name)+' ('+esc(ME.email)+')'+(ME.role==='admin'?' · Admin':'')+'.</p>'+
    '<div style="display:flex;gap:8px;flex-wrap:wrap"><a class="tbtn" href="/api/export" download>Daten exportieren</a><button type="button" class="tbtn" data-act="logout">Abmelden</button></div>'+
    '<p style="font-size:12px;color:var(--muted)">Slothly '+VERSION+'</p></section>'}
-function renderMain(){const m=document.getElementById('main');sessUIGuard();m.innerHTML=S.view==='r'?renderRules():renderSession();refreshNav();refreshRun();
-  if(S.view==='r'){loadPlanList();if(ME.role==='admin')loadUsers()}else markNext(false)}
+function renderMain(){const m=document.getElementById('main');sessUIGuard();m.innerHTML=S.view==='r'?renderRules():S.view==='l'?renderWeek():renderSession();refreshNav();refreshRun();
+  if(S.view==='r'){loadPlanList();if(ME.role==='admin')loadUsers()}else if(S.view==='s')markNext(false)}
 let lastView='';function sessUIGuard(){const k=S.view+ID(S.w,S.d);if(k!==lastView){sessUI=null;moveUI=false;lastView=k}}
 
 /* Pläne: Vorlage, Download, Hochladen (neu oder ersetzen, #2), Zyklen */
@@ -755,15 +816,15 @@ const dmy=x=>{const p=x.split('-');return p[2]+'.'+p[1]+'.'+p[0]};
 const startInput=(id,v)=>'<label class="startd">Start (erster Tag)<input type="date" id="'+id+'" value="'+esc(v)+'"></label>';
 /* Nur den Text aktualisieren, nicht neu zeichnen: sonst schließt sich die Datumsauswahl auf dem iPhone */
 function startChanged(t){const el=document.getElementById(t.id+'-t');if(!el)return;
-  if(t.id==='upstart'&&upCheck)el.textContent=startText(t.value,upCheck.summary.days.map(d=>d.offset),upCheck.summary.weeks);
-  else if(t.id==='pstart')el.textContent=startText(t.value,DAYS.map(d=>d.offset),NW)}
+  if(t.id==='upstart'&&upCheck)el.textContent=startText(t.value,upCheck.summary.days,upCheck.summary.weeks);
+  else if(t.id==='pstart')el.textContent=startText(t.value,DAYS,NW)}
 /* Hochgeladener Plan mit dem gewählten Start; null, wenn keiner gewählt ist */
 function upWithStart(){const v=(document.getElementById('upstart')||{}).value;if(!isIso(v)){toast('Bitte ein Startdatum wählen');return null}
   return Object.assign({},upPlan,{[upPlan.format==='slothly-plan/1'?'startDate':'start']:v})}
 async function loadPlanList(){const el=document.getElementById('plist');if(!el)return;
   try{const r=await api('GET','/api/plans');const d=await r.json();PLANS=d.plans;
     el.innerHTML=PLANS.length?'<b style="font-size:14px">Deine Zyklen</b>'+PLANS.map(x=>
-      '<div class="prow"><div class="rrow"><span>'+esc(x.name)+'<small>ab '+dmy(x.start)+' · '+x.weeks+' Wochen · '+x.sessions+' Einheiten</small></span>'+
+      '<div class="prow"><div class="rrow"><span>'+esc(x.name)+'<small>'+(x.calendar===false?'':'ab '+dmy(x.start)+' · ')+x.weeks+' Wochen · '+x.sessions+' Einheiten</small></span>'+
        (x.active?'<span class="tbtn on">aktiv</span>':'<button type="button" class="tbtn" data-act="activate" data-v="'+esc(x.id)+'">aktivieren</button>')+'</div>'+
        '<div class="acts small"><button type="button" class="tbtn" data-act="pask" data-k="restart" data-v="'+esc(x.id)+'">Neu starten</button>'+
        '<button type="button" class="tbtn danger" data-act="pask" data-k="delete" data-v="'+esc(x.id)+'">Löschen</button></div>'+
@@ -782,10 +843,10 @@ function planConfirm(kind,id,step){
      :'<div class="rconf"><span><b>Wirklich endgültig löschen?</b> Das lässt sich nicht rückgängig machen.</span>'+
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="delete" data-v="'+esc(id)+'">Ja, „'+esc(x.name)+'“ endgültig löschen</button>'+cancel+'</div></div>';
   else el.innerHTML=step===1
-     ?'<div class="rconf"><span><b>„'+esc(x.name)+'“ neu starten?</b> Der Plan bleibt, aber '+lost+', alle Ausfalltage und Verschiebungen werden gelöscht. Woche 1 beginnt am gewählten Tag.</span>'+
-       startInput('pstart',iso(today0()))+(P&&P.id===id?'<span class="muted" id="pstart-t">'+esc(startText(iso(today0()),DAYS.map(d=>d.offset),NW))+'</span>':'')+
+     ?'<div class="rconf"><span><b>„'+esc(x.name)+'“ neu starten?</b> Der Plan bleibt, aber '+lost+', alle Ausfalltage und Verschiebungen werden gelöscht.'+(x.calendar===false?'':' Woche 1 beginnt am gewählten Tag.')+'</span>'+
+       (x.calendar===false?'':startInput('pstart',iso(today0())))+(P&&P.id===id&&x.calendar!==false?'<span class="muted" id="pstart-t">'+esc(startText(iso(today0()),DAYS,NW))+'</span>':'')+
        '<div class="btns"><button type="button" class="go" data-act="pstep" data-k="restart" data-v="'+esc(id)+'">Weiter</button>'+cancel+exp+'</div></div>'
-     :'<div class="rconf"><span><b>Wirklich neu starten?</b> '+(n?'Die '+n+' Einheit'+(n===1?'':'en')+' sind danach weg, das lässt sich nicht rückgängig machen. ':'')+'Neuer Start: <b>'+dmy(el.dataset.start)+'</b>.</span>'+
+     :'<div class="rconf"><span><b>Wirklich neu starten?</b> '+(n?'Die '+n+' Einheit'+(n===1?'':'en')+' sind danach weg, das lässt sich nicht rückgängig machen. ':'')+(x.calendar===false?'':'Neuer Start: <b>'+dmy(el.dataset.start)+'</b>.')+'</span>'+
        '<div class="btns"><button type="button" class="go" data-act="pdo" data-k="restart" data-v="'+esc(id)+'">Ja, endgültig neu starten</button>'+cancel+'</div></div>';
   el.scrollIntoView({block:'nearest'})}
 async function planDo(kind,id,btn){btn.disabled=true;const el=document.querySelector('.pconf[data-for="'+id+'"]');
@@ -794,6 +855,8 @@ async function planDo(kind,id,btn){btn.disabled=true;const el=document.querySele
     if(!r.ok){const d=await r.json().catch(()=>({}));throw new Error(d.message||'Fehler '+r.status)}
     if(P&&P.id===id)return dropAndReload();location.reload()}
   catch(e){if(e.message!=='401')el.innerHTML='<div class="rconf"><span>'+esc(e.message)+'</span></div>';btn.disabled=false}}
+/* „3 Tage“ oder bei wechselnden Wochen „3–4 Tage“ */
+function perWeek(days,weeks){const n=Array.from({length:weeks},(_,i)=>days.filter(D=>activeIn(D,i+1)).length),a=Math.min(...n),b=Math.max(...n);return (a===b?a:a+'–'+b)+(b===1?' Tag':' Tage')}
 function showPrev(h){const el=document.getElementById('planprev');if(el)el.innerHTML=h}
 async function checkUpload(file){
   upPlan=null;upCheck=null;showPrev('<div class="prev"><span class="muted">Prüfe '+esc(file.name)+' …</span></div>');
@@ -810,8 +873,8 @@ async function checkUpload(file){
         '<label class="chk"><input type="checkbox" id="orphok"> Verstanden, trotzdem ersetzen</label></div>':'')+
         '<button type="button" class="go" data-act="planreplace">„'+esc(P.name)+'“ ersetzen, Einträge behalten</button>'}
     showPrev('<div class="prev"><h4>'+esc(s.name)+(s.subtitle?' · '+esc(s.subtitle):'')+'</h4>'+
-     '<span class="muted">'+s.weeks+' Wochen · '+s.days.length+' Tage pro Woche</span>'+startInput('upstart',upStart)+'<span class="muted" id="upstart-t">'+esc(startText(upStart,s.days.map(t=>t.offset),s.weeks))+'</span>'+
-     s.days.map((t,i)=>'<div><b>Tag '+(i+1)+' · '+esc(t.title)+'</b>'+(t.skill?' <span class="muted">Skill: '+esc(t.skill)+'</span>':'')+(t.clocks&&t.clocks.length?' <span class="muted">Uhr: '+t.clocks.map(esc).join(', ')+'</span>':'')+'<ul>'+t.exercises.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>').join('')+warn+
+     '<span class="muted">'+s.weeks+' Wochen · '+perWeek(s.days,s.weeks)+' pro Woche</span>'+startInput('upstart',upStart)+'<span class="muted" id="upstart-t">'+esc(startText(upStart,s.days,s.weeks))+'</span>'+
+     s.days.map((t,i)=>'<div><b>Tag '+(i+1)+' · '+esc(t.title)+'</b>'+(t.weeks?' <span class="muted">'+esc(t.weekday)+', nur Woche '+t.weeks.join(', ')+'</span>':'')+(t.skill?' <span class="muted">Skill: '+esc(t.skill)+'</span>':'')+(t.clocks&&t.clocks.length?' <span class="muted">Uhr: '+t.clocks.map(esc).join(', ')+'</span>':'')+'<ul>'+t.exercises.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul></div>').join('')+warn+
      '<div class="acts"><button type="button" class="'+(P?'tbtn':'go')+'" data-act="planok">Als neuen Zyklus übernehmen</button>'+rep+'<button type="button" class="tbtn" data-act="planno">Abbrechen</button></div>'+
      (P?'<span class="muted">Als neuer Zyklus bleibt „'+esc(P.name)+'“ mit allen Einträgen erhalten und lässt sich wieder aktivieren. Ersetzen behält die Einträge im laufenden Plan.</span>':'')+'</div>')}
   catch(e){if(e.message!=='401')showPrev('<div class="prev"><h4 class="bad">Prüfung fehlgeschlagen</h4><p class="muted">'+esc(e.message)+'</p></div>')}}
@@ -1135,7 +1198,7 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
     const plan=upWithStart();if(!plan)return;b.disabled=true;savePlanSwitch(async()=>{const r=await api('PUT','/api/plans/'+P.id,{plan,force:!!ok});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.message||'Ersetzen fehlgeschlagen');throw new Error('x')}try{localStorage.removeItem('slothly-plan')}catch(e){}}).catch(()=>{b.disabled=false});return}
   if(a==='pask'){planConfirm(b.dataset.k,b.dataset.v,1);return}
   if(a==='pstep'){const el=document.querySelector('.pconf[data-for="'+b.dataset.v+'"]');
-    if(b.dataset.k==='restart'){const v=document.getElementById('pstart').value;if(!isIso(v))return;el.dataset.start=v}
+    if(b.dataset.k==='restart'){const v=(document.getElementById('pstart')||{value:iso(today0())}).value;if(!isIso(v))return;el.dataset.start=v}
     planConfirm(b.dataset.k,b.dataset.v,2);return}
   if(a==='pdo'){planDo(b.dataset.k,b.dataset.v,b);return}
   if(a==='pcancel'){document.querySelectorAll('.pconf').forEach(x=>x.innerHTML='');return}
@@ -1158,6 +1221,14 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
           const d=await r.json();if(!r.ok)throw new Error(d.message);m.className='msg ok';m.textContent='Angelegt'+(d.mailed?', Einladung verschickt.':'.');document.getElementById('na-name').value='';document.getElementById('na-mail').value='';await loadUsers()}
         catch(e){if(e.message!=='401'){m.className='msg err';m.textContent=e.message}}return}
     }catch(e){}return}
+  /* Ansicht ohne Kalender */
+  if(a==='cal'){const v=b.dataset.v==='1';if(v===hasCal())return;b.disabled=true;
+    try{const r=await api('PUT','/api/plans/'+P.id+'/view',{calendar:v});if(!r.ok)throw new Error(r.status);calVer++;setCal(v);renderMain();toast(v?'Ansicht mit Terminen':'Ansicht ohne Kalender')}
+    catch(e){b.disabled=false;if(e.message!=='401')toast('Umschalten braucht eine Verbindung')}return}
+  if(a==='wgo'){goWeek(+b.dataset.v);renderMain();window.scrollTo(0,0);return}
+  if(a==='list'){S.view='l';renderMain();window.scrollTo(0,0);return}
+  if(a==='uopen'||a==='ustart'){goTo({w:S.w,d:+b.dataset.d});renderMain();window.scrollTo(0,0);
+    if(a==='ustart'){const go=document.querySelector('[data-act="s-start"]');if(go)go.click()}return}
   /* Termine */
   if(a==='unreha'){sched.reha=sched.reha.filter(x=>x!==b.dataset.v);touchSched();return}
   if(a==='mv-open'){moveUI=true;document.getElementById('movebox').innerHTML=moveBox(S.w,S.d);moveWarn();return}
@@ -1246,8 +1317,7 @@ async function init(){
     try{P=JSON.parse(localStorage.getItem('slothly-plan'));ME=JSON.parse(localStorage.getItem('slothly-me'))||ME}catch(x){}
     if(!P){document.getElementById('main').innerHTML='<div class="meta"><h2>Keine Verbindung</h2><p>Der Plan konnte nicht geladen werden.</p></div>';mode='offline';setStatus();return}
     mode='offline'}
-  DAYS=P.days;PHASE=P.weekLabels||[];NW=P.weeks;ND=DAYS.length;
-  START=fromIso(P.startDate);OFFS=offsFor(START,DAYS.map(d=>d.offset));
+  DAYS=P.days;PHASE=P.weekLabels||[];setPlanDates(P);
   const rv=P.id+'-'+(P.revision||0);LKEY='slothly-logs-'+rv;SKEY='slothly-skips-'+rv;MKEY='slothly-moves-'+rv;
   try{logs=JSON.parse(localStorage.getItem(LKEY))||{}}catch(e){logs={}}
   try{const r=localStorage.getItem(SKEY);sched=r?JSON.parse(r):{reha:(P.skips&&P.skips.dates)||[],updatedAt:(P.skips&&P.skips.updatedAt)||0}}catch(e){}
@@ -1255,7 +1325,6 @@ async function init(){
   document.title=P.name+' · Slothly';
   document.querySelector('h1').innerHTML=esc(P.name)+(P.subtitle?' <span>· '+esc(P.subtitle)+'</span>':'');
   document.getElementById('weeks').style.gridTemplateColumns='repeat('+(NW+1)+',1fr)';
-  document.getElementById('days').style.gridTemplateColumns='repeat('+ND+',1fr)';
   pickToday();renderMain();
   if(mode==='init')mode='ok';
   pull()}

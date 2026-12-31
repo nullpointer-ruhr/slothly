@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import type { Config } from './config.ts';
 import { tx, type Db, type Tx } from './db.ts';
 import { fail, normEmail, requireUser } from './auth.ts';
-import { checkPlan, parsePlanFile, summarize, toV2, type PlanFile, type PlanSlot } from './planfile.ts';
+import { activeIn, checkPlan, parsePlanFile, summarize, toV2, type PlanFile, type PlanSlot } from './planfile.ts';
 import { deriveCapture, parsePause, parseSkillText } from './derive.ts';
 
 export type { PlanFile } from './planfile.ts';
@@ -50,11 +50,12 @@ async function writePlanContent(c: Tx, planId: string, p: PlanFile) {
     await c.query('INSERT INTO schemes (plan_id, code, weeks) VALUES ($1, $2, $3)', [planId, code, JSON.stringify(weeks)]);
   for (const [di, d] of p.days.entries()) {
     const dr = await c.query<{ id: string }>(
-      `INSERT INTO plan_days (plan_id, idx, title, weekday_offset, warmup, skill, skill_block, cooldown, notes, group_labels, group_clocks)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+      `INSERT INTO plan_days (plan_id, idx, title, weekday_offset, warmup, skill, skill_block, cooldown, notes, group_labels, group_clocks, active_weeks)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
       [planId, di, d.title, d.offset, JSON.stringify(d.warm ?? []), d.skill ?? null, d.skillBlock ? JSON.stringify(d.skillBlock) : null,
        d.cool ?? null, JSON.stringify(d.notes ?? []), JSON.stringify(d.groups ?? {}),
-       d.clocks && Object.keys(d.clocks).length ? JSON.stringify(d.clocks) : null]);
+       d.clocks && Object.keys(d.clocks).length ? JSON.stringify(d.clocks) : null,
+       d.weeks ? JSON.stringify([...d.weeks].sort((a, b) => a - b)) : null]);
     for (const [pos, e] of d.ex.entries()) {
       const exId = await upsertExercise(c, e);
       await c.query(
@@ -83,7 +84,7 @@ async function upsertExercise(c: Tx, e: PlanSlot): Promise<string> {
 export async function loadPlan(db: Db, userId: string, planId?: string) {
   const pr = await db.query(
     `SELECT id, name, subtitle, to_char(start_date, 'YYYY-MM-DD') AS start_date, weeks, week_labels, topset_week, intro, day_note, rules,
-            skip_dates, skips_updated_at, revision, moves, moves_updated_at
+            skip_dates, skips_updated_at, revision, moves, moves_updated_at, calendar
        FROM plans WHERE user_id = $1 AND ${planId ? 'id = $2' : 'active'}`, planId ? [userId, planId] : [userId]);
   const p = pr.rows[0];
   if (!p) return null;
@@ -94,12 +95,12 @@ export async function loadPlan(db: Db, userId: string, planId?: string) {
     `SELECT s.*, e.name, e.muscle, e.video_query FROM plan_slots s JOIN exercises e ON e.id = s.exercise_id
       WHERE s.day_id = ANY($1) ORDER BY s.position`, [days.map(d => d.id)])).rows;
   return {
-    id: p.id, revision: p.revision, name: p.name, subtitle: p.subtitle, startDate: p.start_date, weeks: p.weeks, weekLabels: p.week_labels,
+    id: p.id, revision: p.revision, calendar: p.calendar, name: p.name, subtitle: p.subtitle, startDate: p.start_date, weeks: p.weeks, weekLabels: p.week_labels,
     topsetWeek: p.topset_week, intro: p.intro, dayNote: p.day_note, rules: p.rules, schemes,
     skips: { dates: p.skip_dates, updatedAt: Number(p.skips_updated_at) },
     moves: { map: p.moves, updatedAt: Number(p.moves_updated_at) },
     days: days.map(d => ({
-      title: d.title, offset: d.weekday_offset, warm: d.warmup, skill: d.skill, cool: d.cooldown, notes: d.notes, groups: d.group_labels, clocks: d.group_clocks ?? {},
+      title: d.title, offset: d.weekday_offset, weeks: d.active_weeks, warm: d.warmup, skill: d.skill, cool: d.cooldown, notes: d.notes, groups: d.group_labels, clocks: d.group_clocks ?? {},
       // #5: strukturiert, sonst aus dem alten Text abgeleitet
       skillBlock: d.skill_block ?? parseSkillText(d.skill, p.weeks),
       ex: slots.filter(s => s.day_id === d.id).map(s => {
@@ -167,6 +168,7 @@ async function saveMoves(db: Db | Tx, planId: string, map: Record<string, string
 /**
  * #2: Prüft, ob ein neuer Plan einen bestehenden ersetzen kann, ohne Einträge zu verlieren.
  * Einträge hängen an Woche × Tag × Block-Label; fallen Wochen, Tage oder Labels mit Einträgen weg, wird gewarnt.
+ * Auch eine Einheit, deren Tag in ihrer Woche nicht mehr aktiv wäre (wochen), verhindert das Ersetzen.
  */
 export async function replaceCheck(db: Db | Tx, planId: string, p: PlanFile) {
   const logs = (await db.query<{ week: number; day_idx: number; data: { ex?: Record<string, { sets?: unknown[]; note?: string }> } }>(
@@ -175,6 +177,8 @@ export async function replaceCheck(db: Db | Tx, planId: string, p: PlanFile) {
   const maxWeek = Math.max(0, ...logs.map(l => l.week)), maxDay = Math.max(-1, ...logs.map(l => l.day_idx));
   if (maxWeek > p.weeks) errors.push(`Es gibt Einträge bis Woche ${maxWeek}, der neue Plan hat nur ${p.weeks} Wochen.`);
   if (maxDay + 1 > p.days.length) errors.push(`Es gibt Einträge an Tag ${maxDay + 1}, der neue Plan hat nur ${p.days.length} Tage pro Woche.`);
+  const inactive = logs.filter(l => l.week <= p.weeks && p.days[l.day_idx] && !activeIn(p.days[l.day_idx], l.week)).sort((a, b) => a.week - b.week || a.day_idx - b.day_idx);
+  if (inactive.length) errors.push(`Es gibt Einträge an Tagen, die im neuen Plan in dieser Woche nicht aktiv sind: ${inactive.map(l => `W${l.week} Tag ${l.day_idx + 1} („${p.days[l.day_idx].title}“)`).join(', ')}.`);
   const filled = (e: { sets?: unknown[]; note?: string }) => !!e.note || (e.sets ?? []).some(x => x && typeof x === 'object' && Object.values(x as object).some(v => v !== '' && v !== false && v != null));
   for (const l of logs) {
     const day = p.days[l.day_idx];
@@ -231,8 +235,8 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     const logs: Record<string, unknown> = {};
     for (const l of (await db.query('SELECT week, day_idx, data FROM workout_logs WHERE plan_id = $1', [req.params.id])).rows)
       logs[`w${l.week}d${l.day_idx + 1}`] = l.data;
-    const s = (await db.query('SELECT skip_dates, skips_updated_at, revision, moves, moves_updated_at FROM plans WHERE id = $1', [req.params.id])).rows[0];
-    return { revision: s.revision, logs, skips: { dates: s.skip_dates, updatedAt: Number(s.skips_updated_at) },
+    const s = (await db.query('SELECT skip_dates, skips_updated_at, revision, moves, moves_updated_at, calendar FROM plans WHERE id = $1', [req.params.id])).rows[0];
+    return { revision: s.revision, calendar: s.calendar, logs, skips: { dates: s.skip_dates, updatedAt: Number(s.skips_updated_at) },
              moves: { map: s.moves, updatedAt: Number(s.moves_updated_at) } };
   });
 
@@ -272,6 +276,15 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
     if (await saveMoves(db, req.params.id, map as Record<string, string>, Number(req.body?.updatedAt) || Date.now())) return { ok: true };
     const s = (await db.query('SELECT moves, moves_updated_at FROM plans WHERE id = $1', [req.params.id])).rows[0];
     return reply.code(409).send({ map: s.moves, updatedAt: Number(s.moves_updated_at) });
+  });
+
+  // Ansicht des Plans: mit Terminen oder ohne Kalender. Ändert nur die Anzeige, keine Termine oder Einträge.
+  app.put('/api/plans/:id/view', async (req: FastifyRequest<{ Params: { id: string }; Body: { calendar?: unknown } }>) => {
+    const u = await requireUser(db, cfg, req);
+    await ownPlan(u.userId, req.params.id);
+    if (typeof req.body?.calendar !== 'boolean') fail(400, 'calendar muss true oder false sein');
+    await db.query('UPDATE plans SET calendar = $2 WHERE id = $1', [req.params.id, req.body.calendar]);
+    return { ok: true };
   });
 
   // ---------- Pläne selbst verwalten: Vorlage, Download, Prüfen, Hochladen, Wechseln ----------
@@ -349,7 +362,7 @@ export function planRoutes(app: FastifyInstance, db: Db, cfg: Config) {
   app.get('/api/plans', async req => {
     const u = await requireUser(db, cfg, req);
     const r = await db.query(
-      `SELECT p.id, p.name, p.subtitle, to_char(p.start_date, 'YYYY-MM-DD') AS start, p.weeks, p.active,
+      `SELECT p.id, p.name, p.subtitle, to_char(p.start_date, 'YYYY-MM-DD') AS start, p.weeks, p.active, p.calendar,
               (SELECT count(*)::int FROM workout_logs w WHERE w.plan_id = p.id) AS sessions
          FROM plans p WHERE p.user_id = $1 ORDER BY p.start_date DESC, p.created_at DESC`, [u.userId]);
     return { plans: r.rows };
