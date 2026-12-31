@@ -43,8 +43,8 @@ Browser an, in dem er sich öffnet.
 
 Code und Link gelten 20 Minuten und einmal, nur der zuletzt angeforderte Code zählt,
 höchstens 5 Fehlversuche pro Code und 5 Codes pro Konto und Stunde. Die Anmeldung gilt
-danach 180 Tage pro Gerät und verlängert sich bei Nutzung. Konten legt nur die
-Kommandozeile an, es gibt keine Registrierung.
+danach 180 Tage pro Gerät und verlängert sich bei Nutzung. Konten legen
+Admins in der App oder die Kommandozeile an, es gibt keine Registrierung.
 
 ## Pläne
 
