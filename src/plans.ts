@@ -60,12 +60,12 @@ async function writePlanContent(c: Tx, planId: string, p: PlanFile) {
       const exId = await upsertExercise(c, e);
       await c.query(
         `INSERT INTO plan_slots (day_id, position, label, exercise_id, cadence, info, start_weight, pause, scheme_code, format, reps, side,
-                                 warmup_sets, topset, cap_label, fields, time_mode, weight_ref, pause_s, tabata)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+                                 warmup_sets, topset, cap_label, fields, time_mode, weight_ref, pause_s, tabata, priority)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)`,
         [dr.rows[0].id, pos, e.b, exId, e.k ?? null, e.i ?? null, e.st ?? null, e.pa ?? null, e.scheme, e.format,
          e.r ?? null, e.side ?? null, !!e.wu, !!e.top, e.cap ?? null,
          e.fields?.length ? JSON.stringify(e.fields) : null, e.tmode ?? null, e.wref ?? null, e.ps ?? null,
-         e.tabata ? JSON.stringify(e.tabata) : null]);
+         e.tabata ? JSON.stringify(e.tabata) : null, e.prio ?? null]);
     }
   }
 }
@@ -107,7 +107,7 @@ export async function loadPlan(db: Db, userId: string, planId?: string) {
         const base = {
           b: s.label, n: s.name, m: s.muscle, q: s.video_query, k: s.cadence, i: s.info, st: s.start_weight, pa: s.pause,
           scheme: s.scheme_code, format: s.format, r: s.reps, side: s.side, wu: s.warmup_sets, top: s.topset, cap: s.cap_label,
-          tabata: s.tabata,
+          tabata: s.tabata, prio: s.priority,
         };
         // #10/#7: explizite Angaben oder aus den Texten abgeleitet, die Oberfläche braucht nichts mehr zu raten
         const c = deriveCapture({ ...base, fields: s.fields, tmode: s.time_mode, wref: s.weight_ref });

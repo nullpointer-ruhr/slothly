@@ -45,6 +45,14 @@ zeigt die App keine Termine, sondern die Einheiten der Woche in freier Reihenfol
 erste mit offenen Einheiten (abgebrochen zählt als erledigt). Startdatum, `skip_dates` und `moves` bleiben
 unberührt, daher ist das Umschalten verlustfrei. Die Einstellung gehört nicht zum Austauschformat.
 
+### Kurzversion bei wenig Zeit
+
+`plan_slots.priority` (Planformat: `prioritaet`) ist `pflicht`, `optional` oder leer. Leer heißt: Block A ist Pflicht,
+der Rest optional. Hat ein Tag keine Pflichtübung, bleibt sein erster Block. Startet man mit „Wenig Zeit“,
+schreibt die Oberfläche `short = {mode: 'zeit', weg: [Label, …]}` ins Log und für jede weggelassene Übung
+`ex.<Label>.skip = {reason: 'bewusst', open}`. Weggelassene Übungen, Skill und Cool-down werden ausgeblendet und zählen
+nicht zum Fortschritt.
+
 ## Trainingsdaten
 
 `workout_logs` speichert je Einheit genau das JSON, das die Oberfläche schreibt
@@ -62,7 +70,7 @@ SELECT week, set_nr, kg::numeric, reps, rpe
  ORDER BY week, set_nr;
 ```
 
-Dazu `set_logs.failed` und die View `skipped_logs` (eine Zeile je offener Übung mit Grund).
+Dazu `set_logs.failed` und die View `skipped_logs` (eine Zeile je offener Übung mit Grund; `short_mode = 'zeit'`, wenn die Einheit als Kurzversion lief).
 
 ## Später (wenn Bedarf da ist)
 

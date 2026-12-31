@@ -22,6 +22,8 @@ export interface PlanSlot {
   fields?: string[] | null; tmode?: string | null; wref?: string | null;
   /** #7: Pause in Sekunden (null = aus dem Pausentext ableiten). */
   ps?: number | null;
+  /** #8 Kurzversion: pflicht bleibt bei wenig Zeit, optional fällt weg (null = Block A Pflicht, Rest optional). */
+  prio?: string | null;
   tabata?: TabataCfg | null;
 }
 export interface PlanDay {
@@ -59,12 +61,13 @@ export interface PlanV2 {
       block: string; name: string; muskel?: string | null; video?: string | null; kadenz?: string | null; info?: string | null;
       start?: string | null; pause?: string | null; schema: string; darstellung?: string; wdh?: string | null; seite?: string | null;
       aufwaermsaetze?: boolean; topsatz?: boolean; deckel?: string | null;
-      erfassung?: string[]; zeitmodus?: string; gewicht?: string; pause_s?: number;
+      erfassung?: string[]; zeitmodus?: string; gewicht?: string; pause_s?: number; prioritaet?: string;
       tabata?: { arbeit_s?: number; pause_s?: number; runden?: number; saetze?: number; satzpause_s?: number; uebungen?: string[] };
     }[];
   }[];
 }
 
+const PRIOS = ['pflicht', 'optional'];
 const WD = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'];
 const DARST: Record<string, Format> = { saetze: 'standard', pausenfueller: 'per_pause', zirkel: 'circuit', runden: 'rounds', tabata: 'tabata' };
 const DARST_REV: Record<Format, string> = { standard: 'saetze', per_pause: 'pausenfueller', circuit: 'zirkel', rounds: 'runden', tabata: 'tabata' };
@@ -147,6 +150,7 @@ function fromV2(f: PlanV2, errors: string[]): PlanFile {
             fields: Array.isArray(u?.erfassung) ? u.erfassung.map(String) : null,
             tmode: str(u?.zeitmodus), wref: str(u?.gewicht),
             ps: u?.pause_s === undefined || u?.pause_s === null ? null : Number(u.pause_s),
+            prio: str(u?.prioritaet),
             tabata: u?.tabata ? {
               work: Number(u.tabata.arbeit_s ?? 20), rest: Number(u.tabata.pause_s ?? 10), rounds: Number(u.tabata.runden ?? 8),
               sets: Number(u.tabata.saetze ?? 1), setRest: Number(u.tabata.satzpause_s ?? 60),
@@ -192,6 +196,7 @@ export function toV2(p: PlanFile): PlanV2 {
         if (e.tmode) u.zeitmodus = e.tmode;
         if (e.wref) u.gewicht = e.wref;
         if (e.ps != null) u.pause_s = e.ps;
+        if (e.prio) u.prioritaet = e.prio;
         if (e.tabata) u.tabata = { arbeit_s: e.tabata.work, pause_s: e.tabata.rest, runden: e.tabata.rounds, saetze: e.tabata.sets, satzpause_s: e.tabata.setRest, uebungen: e.tabata.ex };
         return u;
       }),
@@ -287,6 +292,7 @@ export function checkPlan(p: PlanFile): { errors: string[]; warnings: string[] }
       if (x.tmode != null && !(TIME_MODES as string[]).includes(x.tmode)) e(`${W}: zeitmodus muss ${TIME_MODES.join(', ')} sein`);
       if (x.wref != null && !(WEIGHT_REFS as string[]).includes(x.wref)) e(`${W}: gewicht muss ${WEIGHT_REFS.join(', ')} sein`);
       if (x.ps != null && (!Number.isInteger(x.ps) || x.ps < 0 || x.ps > 3600)) e(`${W}: pause_s muss eine ganze Zahl von 0 bis 3600 sein`);
+      if (x.prio != null && !PRIOS.includes(x.prio)) e(`${W}: prioritaet muss ${PRIOS.join(' oder ')} sein`);
       if (x.format === 'tabata') {
         const t = x.tabata;
         if (!t) e(`${W}: darstellung tabata braucht ein Feld tabata`);
