@@ -214,6 +214,7 @@ th{font-size:12px;color:var(--muted);font-weight:600;text-transform:uppercase;le
 /* ---------- Training starten/beenden (#12) ---------- */
 .sess{display:grid;gap:8px}
 .go.wide{width:100%;height:48px;font-size:17px}
+.tbtn.wide{width:100%;height:44px;font-size:15px}
 .sinfo{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
 .sinfo b{font-variant-numeric:tabular-nums}
 .sbtns{display:flex;gap:8px;flex-wrap:wrap}
@@ -460,6 +461,19 @@ function setText(e,s){const f=fieldsOf(e),out=[];
   if(f.includes('zeit')){const v=fval(e,s,'zeit');if(v)out.push(v+' s')}
   if(s.rpe)out.push('@'+s.rpe);return out.join(' ')||'–'}
 
+/* ---------- Kurzversion (#8) ---------- */
+/* L.short = {mode:'zeit', weg:[Label]}: weg fällt aus, zählt als bewusst weggelassen (ex.<Label>.skip) und nicht als offen.
+   Pflicht laut Plan, sonst Block A; hat ein Tag keine Pflichtübung, bleibt sein erster Block. */
+const isMust=e=>e.prio?e.prio==='pflicht':e.b[0]==='A';
+function mustOf(d){const X=DAYS[d].ex,M=X.filter(isMust);return M.length?M:X.filter(e=>e.b[0]===X[0].b[0])}
+const canShort=d=>mustOf(d).length<DAYS[d].ex.length;
+const leftOut=L=>L&&L.short&&Array.isArray(L.short.weg)?L.short.weg:[];
+/* Übungen der Einheit, in der Kurzversion ohne die weggelassenen. Für Anzeige, Fortschritt und offene Sätze immer diese nehmen */
+function exOf(d,L){const o=leftOut(L);return o.length?DAYS[d].ex.filter(e=>!o.includes(e.b)):DAYS[d].ex}
+function setShort(w,d,L){const M=mustOf(d),weg=DAYS[d].ex.filter(e=>!M.includes(e)&&!exLog(L,e.b).sets.some(s=>s&&s.d));
+  L.short={mode:'zeit',weg:weg.map(e=>e.b)};weg.forEach(e=>{exLog(L,e.b).skip={reason:'bewusst',open:rx(e,w).n}})}
+function unShort(L){leftOut(L).forEach(b=>{if(L.ex[b])delete L.ex[b].skip});delete L.short}
+
 /* ---------- Speicher & Sync ---------- */
 let logs={},LKEY='';
 function getLog(id){if(!logs[id])logs[id]={warm:[],sk:[],cool:false,ex:{},fb:{}};const L=logs[id];L.ex=L.ex||{};L.fb=L.fb||{};L.warm=L.warm||[];L.sk=L.sk||[];return L}
@@ -559,7 +573,7 @@ function pickToday(){const run=runningId();if(run)return goTo(parseId(run));
 function goWeek(w){const A=daysIn(w);S.w=w;if(A.includes(S.d))return;
   const o=DAYS[S.d].offset,same=A.find(d=>DAYS[d].offset===o),before=A.filter(d=>DAYS[d].offset<o);S.d=same!==undefined?same:before.length?before[before.length-1]:A[0]}
 function progress(w,d){const L=logs[ID(w,d)];let tot=0,done=0;
-  DAYS[d].ex.forEach(e=>{const n=rx(e,w).n;tot+=n;const E=L&&L.ex&&L.ex[e.b];if(E&&E.sets)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)done++});return{tot,done}}
+  exOf(d,L).forEach(e=>{const n=rx(e,w).n;tot+=n;const E=L&&L.ex&&L.ex[e.b];if(E&&E.sets)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)done++});return{tot,done}}
 function dayMark(w,d){const st=statusOf(logs[ID(w,d)]);return st==='fertig'?' <span class="ok">✓</span>':st==='laeuft'?' <span class="ok">●</span>':st==='abgebrochen'?' <span style="color:var(--warn)">✕</span>':''}
 function refreshNav(){
   let h='';for(let w=1;w<=NW;w++){let dots='';const A=daysIn(w);for(const d of A){const st=statusOf(logs[ID(w,d)]),p=progress(w,d);dots+='<i class="'+(st==='fertig'||p.tot&&p.done>=p.tot?'f':st!=='offen'||p.done?'p':'')+'"></i>'}
@@ -582,16 +596,21 @@ document.getElementById('runchip').addEventListener('click',ev=>{const u=parseId
 setInterval(()=>{refreshRun();const el=document.getElementById('sclock');if(el){const L=logs[ID(S.w,S.d)];if(L&&L.startedAt)setTxt(el,fmtClock((Date.now()-L.startedAt)/1000))}},1000);
 
 /* ---------- Einheit: Start, Ende, Abbruch (#12) ---------- */
-let sessUI=null;   // null | 'finish' | 'abort' | 'switch'
+let sessUI=null,wantShort=false;   // sessUI: null | 'finish' | 'abort' | 'switch'; wantShort: Kurzversion nach dem Wechsel
+function beginSession(L){if(wantShort)setShort(S.w,S.d,L);wantShort=false;startSession(L);sessUI=null;touch(ID(S.w,S.d));renderMain()}
+function shortInfo(d,L){if(!L.short)return '';const D=DAYS[d],o=leftOut(L).concat(D.skillBlock?['Skill']:[],D.cool?['Cool-down']:[]);
+  return '<div class="sinfo"><span><b>Kurzversion</b> ohne '+esc(o.join(', '))+'</span>'+(statusOf(L)==='laeuft'?'<span class="sbtns"><button type="button" class="tbtn" data-act="s-full">Doch ganze Einheit</button></span>':'')+'</div>'}
 function lastSetAt(L){let m=0;Object.values(L.ex||{}).forEach(E=>(E.sets||[]).forEach(s=>{if(s&&s.at>m)m=s.at}));return m||null}
 function startSession(L,at){L.status='laeuft';L.startedAt=at||Date.now();delete L.finishedAt;delete L.durS;if(!isIso(L.doneOn))L.doneOn=iso(new Date(L.startedAt))}
 function finishSession(L,at){L.status='fertig';L.finishedAt=Math.max(at,L.startedAt||at);if(L.startedAt){L.durS=Math.round((L.finishedAt-L.startedAt)/1000);if(!L.fb.dur)L.fb.dur=String(Math.round(L.durS/60))}if(!isIso(L.doneOn))L.doneOn=iso(new Date(L.finishedAt))}
-function sessBox(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
+function sessBox(w,d){const L=getLog(ID(w,d));return sessState(w,d)+shortInfo(d,L)}
+function sessState(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
   const other=runningId();
   if(st==='offen'){
     if(sessUI==='switch'&&other&&other!==id){const o=parseId(other),oL=logs[other];
       return '<div class="warnbox"><span>Die Einheit W'+o.w+' '+unitName(o.w,o.d)+' läuft noch (seit '+hhmm(oL.startedAt)+').</span><div class="sbtns"><button type="button" class="go" data-act="sw-finish">Jene beenden und hier starten</button><button type="button" class="tbtn" data-act="ui-close">Abbrechen</button></div></div>'}
-    return '<button type="button" class="go wide" data-act="s-start">Training starten</button>'}
+    return '<button type="button" class="go wide" data-act="s-start">Training starten</button>'+
+      (canShort(d)?'<button type="button" class="tbtn wide" data-act="s-short">Wenig Zeit: nur '+esc(mustOf(d).map(e=>e.b).join(', '))+'</button>':'')}
   if(st==='laeuft'){
     const stale=Date.now()-L.startedAt>3*3600e3||iso(new Date(L.startedAt))!==iso(new Date());
     let h='<div class="sinfo"><span><span class="badge run">läuft</span> seit '+hhmm(L.startedAt)+' · <b id="sclock">'+fmtClock((Date.now()-L.startedAt)/1000)+'</b></span>'+
@@ -608,11 +627,11 @@ function sessBox(w,d){const id=ID(w,d),L=getLog(id),st=statusOf(L);
   return '<div class="sinfo"><span><span class="badge ab">abgebrochen</span> '+esc(L.abortReason||'')+'</span><span class="sbtns"><button type="button" class="tbtn" data-act="s-reopen">Wieder öffnen</button></span></div>'}
 /* #7: offene Übungen einer Einheit und Grund je Übung (ex.<Label>.skip = {reason, open}) */
 const SKIPR=[['zeit','Zeit'],['kraft','Kraft'],['schmerz','Schmerz'],['bewusst','bewusst weggelassen']];
-function openEx(w,d,L){const out=[];DAYS[d].ex.forEach(e=>{const n=rx(e,w).n,E=L.ex[e.b];let c=0;if(E)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)c++;if(c<n)out.push({b:e.b,n:n-c,txt:e.b+' '+e.n+' ('+c+'/'+n+')'})});return out}
+function openEx(w,d,L){const out=[];exOf(d,L).forEach(e=>{const n=rx(e,w).n,E=L.ex[e.b];let c=0;if(E)for(let i=0;i<n;i++)if(E.sets[i]&&E.sets[i].d)c++;if(c<n)out.push({b:e.b,n:n-c,txt:e.b+' '+e.n+' ('+c+'/'+n+')'})});return out}
 function skipChips(L,open){return '<div class="skips"><span>Noch offen, Grund (optional):</span>'+open.map(o=>{const E=L.ex[o.b],r=E&&E.skip&&E.skip.reason;
   return '<div class="skrow"><span>'+esc(o.txt)+'</span><div class="chips">'+SKIPR.map(([k,t])=>'<button type="button" class="chip'+(r===k?' on':'')+'" data-act="skip" data-b="'+esc(o.b)+'" data-v="'+k+'" aria-pressed="'+(r===k)+'">'+t+'</button>').join('')+'</div></div>'}).join('')+'</div>'}
 /* Vor dem Beenden/Abbrechen: Anzahl offener Sätze aktualisieren, Gründe fertiger Übungen entfernen */
-function syncSkips(w,d,L){const open=openEx(w,d,L);Object.keys(L.ex).forEach(b=>{const E=L.ex[b];if(!E.skip)return;const o=open.find(x=>x.b===b);if(o)E.skip.open=o.n;else delete E.skip})}
+function syncSkips(w,d,L){const open=openEx(w,d,L),weg=leftOut(L);Object.keys(L.ex).forEach(b=>{const E=L.ex[b];if(!E.skip||weg.includes(b))return;const o=open.find(x=>x.b===b);if(o)E.skip.open=o.n;else delete E.skip})}
 function finishBox(w,d,L){const p=progress(w,d),open=openEx(w,d,L);
   const now=Date.now(),dur=(now-L.startedAt)/1000;
   return '<div class="finbox"><b>Training beenden</b>'+
@@ -645,20 +664,20 @@ const VKEY='slothly-view';let VIEW='runden';try{VIEW=localStorage.getItem(VKEY)|
 function lastFor(d,b,w){for(let x=w-1;x>=1;x--){const L=logs[ID(x,d)];const E=L&&L.ex&&L.ex[b];
   if(E&&E.sets&&E.sets.some(s=>s&&(s.kg||s.r||s.t||s.band)))return{w:x,sets:E.sets.filter(s=>s&&(s.kg||s.r||s.t||s.band))}}return null}
 function checkItem(attrs,on,text,sub,q){return '<button type="button" class="ci'+(on?' on':'')+'" '+attrs+'><span class="tick">'+TICK+'</span><span class="tx">'+esc(text)+(q?'<a class="vid" href="'+vidUrl(q)+'" target="_blank" rel="noopener">▶</a>':'')+(sub?'<small>'+esc(sub)+'</small>':'')+'</span></button>'}
-function groupsOf(D){const gs=[];D.ex.forEach(e=>{const g=e.b==='A+'?'A':e.b[0];let G=gs.find(x=>x.g===g);if(!G){G={g,ex:[]};gs.push(G)}G.ex.push(e)});return gs}
+function groupsOf(d,L){const gs=[];exOf(d,L).forEach(e=>{const g=e.b==='A+'?'A':e.b[0];let G=gs.find(x=>x.g===g);if(!G){G={g,ex:[]};gs.push(G)}G.ex.push(e)});return gs}
 /* Ohne Kalender: alle Einheiten der Woche mit ihren Übungen, Reihenfolge frei */
 function renderWeek(){const w=S.w,A=daysIn(w),done=A.filter(d=>!isOpen(w,d)).length,cw=currentWeek();
   let h='<div class="meta"><div><span class="phase">'+esc(P.name)+(w===cw?' · Aktuelle Woche':'')+'</span><h2>Woche '+w+(PHASE[w-1]?' · '+esc(PHASE[w-1]):'')+'</h2></div>'+
     '<p>'+done+' von '+A.length+' Einheiten erledigt. Die Reihenfolge ist frei.</p>'+
     '<div class="wnav"><button type="button" class="tbtn" data-act="wgo" data-v="'+(w-1)+'"'+(w>1?'':' disabled')+'>‹ Vorige</button><button type="button" class="tbtn" data-act="wgo" data-v="'+(w+1)+'"'+(w<NW?'':' disabled')+'>Nächste ›</button>'+
       (w!==cw?'<button type="button" class="tbtn" data-act="wgo" data-v="'+cw+'">Zur aktuellen Woche</button>':'')+'</div></div>';
-  A.forEach(d=>{const D=DAYS[d],st=statusOf(logs[ID(w,d)]),p=progress(w,d),SB=D.skillBlock;
+  A.forEach(d=>{const D=DAYS[d],st=statusOf(logs[ID(w,d)]),p=progress(w,d),short=(logs[ID(w,d)]||{}).short,SB=short?null:D.skillBlock;
     const badge=st==='fertig'?'<span class="badge ok">fertig</span>':st==='laeuft'?'<span class="badge run">läuft</span>':st==='abgebrochen'?'<span class="badge ab">abgebrochen</span>':'';
-    h+='<section class="box"><div class="ucard"><div><span class="phase">'+unitName(w,d)+'</span> '+badge+'<h3>'+esc(D.title)+'</h3></div><ul>'+
+    h+='<section class="box"><div class="ucard"><div><span class="phase">'+unitName(w,d)+'</span> '+badge+'<h3>'+esc(D.title)+'</h3>'+(short?'<span class="muted" style="font-size:13px">Kurzversion</span>':'')+'</div><ul>'+
       (SB?'<li><b>S</b><span>Skill: '+esc(SB.title)+(SB.dur?'<small>'+esc(SB.dur)+'</small>':'')+'</span></li>':'')+
-      D.ex.map(e=>'<li><b>'+esc(e.b)+'</b><span>'+esc(e.n)+'<small>'+esc(rx(e,w).t)+'</small></span></li>').join('')+'</ul>'+
+      exOf(d,logs[ID(w,d)]).map(e=>'<li><b>'+esc(e.b)+'</b><span>'+esc(e.n)+'<small>'+esc(rx(e,w).t)+'</small></span></li>').join('')+'</ul>'+
       (p.done?'<span class="muted" style="font-size:13px">'+p.done+' / '+p.tot+' Sätze</span>':'')+
-      '<div class="sbtns">'+(st==='offen'?'<button type="button" class="go" data-act="ustart" data-d="'+d+'">Training starten</button>':'')+
+      '<div class="sbtns">'+(st==='offen'?'<button type="button" class="go" data-act="ustart" data-d="'+d+'">Training starten</button>'+(canShort(d)?'<button type="button" class="tbtn" data-act="ushort" data-d="'+d+'">Wenig Zeit</button>':''):'')+
       '<button type="button" class="'+(st==='laeuft'?'go':'tbtn')+'" data-act="uopen" data-d="'+d+'">'+(st==='laeuft'?'Weiter trainieren':'Ansehen')+'</button></div></div></section>'});
   return h}
 function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),cal=hasCal(),dt=shownDate(w,d),sh=!cal||isIso(L.doneOn)||moves.map[id]?0:shiftOf(w,d);
@@ -670,20 +689,20 @@ function renderSession(){const w=S.w,d=S.d,D=DAYS[d],id=ID(w,d),L=getLog(id),cal
    '<div class="bar"><i id="pbar"></i></div><div class="barlbl"><span>Fortschritt</span><span id="plbl"></span></div></div>';
   if(D.warm&&D.warm.length){h+='<section class="box"><div class="boxh"><h3>Aufwärmen</h3><span>je 1 Runde</span></div><div class="checks">';
     D.warm.forEach((t,i)=>{h+=checkItem('data-act="warm" data-i="'+i+'"',L.warm[i],t)});h+='</div></section>'}
-  const SB=D.skillBlock;
+  const SB=L.short?null:D.skillBlock;
   if(SB&&SB.weeks&&SB.weeks.length){const items=SB.weeks[Math.min(w,SB.weeks.length)-1]||[];
     h+='<section class="box"><div class="boxh"><h3>Skill · '+esc(SB.title)+'</h3><span>'+esc(SB.dur||'')+'</span></div>'+(SB.hint?'<p class="skhint">'+esc(SB.hint)+'</p>':'')+'<div class="checks">';
     items.forEach((it,i)=>{h+=checkItem('data-act="sk" data-i="'+i+'"',L.sk[i],it.n,it.v,it.q)});
     h+='</div><div style="padding:0 14px 12px"><textarea class="note" id="sknote-'+id+'" data-sknote="1" rows="1" placeholder="Notiz, z. B. Zeit beim Test">'+esc(L.skNote)+'</textarea></div></section>'}
   const gname=D.groups||{};
-  groupsOf(D).forEach(G=>{const multi=G.ex.filter(e=>e.format!=='tabata').length>1;
+  groupsOf(d,L).forEach(G=>{const multi=G.ex.filter(e=>e.format!=='tabata').length>1;
     h+='<section class="box" data-g="'+G.g+'"><div class="ssrow"><span class="ss">'+esc(gname[G.g]||('Block '+G.g))+'</span>'+
       (multi?'<button type="button" class="vtog" data-act="view">'+(VIEW==='runden'?'Ansicht: Runden':'Ansicht: Übungen')+'</button>':'')+'</div>';
     const ck=(D.clocks||{})[G.g];if(ck)h+=wodBar(G,ck,L);
     if(multi&&VIEW==='runden')h+=renderRounds(G,w,d,L);
     else G.ex.forEach(e=>{h+=e.format==='tabata'?renderTabataEx(e,w,d,L):renderEx(e,w,d,L)});
     h+='</section>'});
-  if(D.cool)h+='<section class="box"><div class="boxh"><h3>Cool-down</h3><span>optional</span></div><div class="checks">'+checkItem('data-act="cool"',L.cool,D.cool)+'</div></section>';
+  if(D.cool&&!L.short)h+='<section class="box"><div class="boxh"><h3>Cool-down</h3><span>optional</span></div><div class="checks">'+checkItem('data-act="cool"',L.cool,D.cool)+'</div></section>';
   if(D.notes&&D.notes.length)h+='<section class="box"><div class="boxh"><h3>Hinweise</h3></div><div class="hint">'+D.notes.map(n=>'<span>'+esc(n)+'</span>').join('')+'</div></section>';
   const F=L.fb;
   h+='<section class="box"><div class="boxh"><h3>Feedback</h3></div><div class="fb">'+
@@ -761,6 +780,7 @@ function markNext(scroll){const rows=[...document.querySelectorAll('#main .sr[da
 /* Anleitung für die Bedienung (unter Regeln, eingeklappt) */
 const HOWTO=[
   ['Training starten','„Training starten“ tippen oder einfach den ersten Satz abhaken, dann startet die Einheit von selbst. Oben läuft die Trainingszeit mit.'],
+  ['Wenig Zeit','„Wenig Zeit“ beim Start lässt alles außer den Pflichtübungen weg (meist Block A), dazu Skill und Cool-down. Das Weggelassene zählt als bewusst weggelassen. „Doch ganze Einheit“ holt es zurück.'],
   ['Satz abhaken','Den Haken rechts neben dem Satz tippen. Leere Felder übernehmen dabei die grauen Vorschläge (Vorwoche oder Plan). Nochmal tippen hebt den Haken auf.'],
   ['Satz nicht geschafft','Den Haken <b>lange drücken</b> (am Computer: Rechtsklick). Die tatsächlich geschafften Wiederholungen eintragen und „Speichern“. Der Satz zählt als erledigt, ist aber orange markiert; ein leeres RPE wird 10. Einmal tippen hebt es wieder auf.'],
   ['Pause','Nach dem Haken läuft unten die Pause. Bei Supersätzen und Zirkeln steht dort erst „Weiter: …“ ohne Pause, die Pause kommt nach der letzten Übung der Runde. −15, +15 oder „Fertig“ passen sie an.'],
@@ -963,7 +983,7 @@ function takeStopwatch(){const c=CLK;if(!c||!c.bind)return;const sec=Math.round(
   const s=E.sets[i]=E.sets[i]||{};s.t=String(sec);touch(id);clkStop();
   const inp=document.querySelector('#main input[data-b="'+cssEsc(b)+'"][data-i="'+i+'"][data-k="t"]');if(inp)inp.value=s.t;toast(sec+' s eingetragen')}
 /* #7: Pause nach dem Abhaken. Supersatz/Zirkel: erst nach der letzten Übung der Runde, dazwischen „weiter: B2“. */
-function afterTick(e,i){const D=DAYS[S.d],G=groupsOf(D).find(g=>g.ex.includes(e)),w=S.w,L=getLog(ID(S.w,S.d));
+function afterTick(e,i){const w=S.w,L=getLog(ID(S.w,S.d)),G=groupsOf(S.d,L).find(g=>g.ex.includes(e));
   const nx=markNext(true),nxt=nx?nx.dataset.lbl:'';
   if(e.format==='per_pause')return;   // Pausenfüller läuft in der laufenden Pause
   const main=G.ex.filter(x=>x.format!=='per_pause'&&x.format!=='tabata'&&rx(x,w).n>i);
@@ -1227,8 +1247,8 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
     catch(e){b.disabled=false;if(e.message!=='401')toast('Umschalten braucht eine Verbindung')}return}
   if(a==='wgo'){goWeek(+b.dataset.v);renderMain();window.scrollTo(0,0);return}
   if(a==='list'){S.view='l';renderMain();window.scrollTo(0,0);return}
-  if(a==='uopen'||a==='ustart'){goTo({w:S.w,d:+b.dataset.d});renderMain();window.scrollTo(0,0);
-    if(a==='ustart'){const go=document.querySelector('[data-act="s-start"]');if(go)go.click()}return}
+  if(a==='uopen'||a==='ustart'||a==='ushort'){goTo({w:S.w,d:+b.dataset.d});renderMain();window.scrollTo(0,0);
+    if(a!=='uopen'){const go=document.querySelector('[data-act="'+(a==='ushort'?'s-short':'s-start')+'"]');if(go)go.click()}return}
   /* Termine */
   if(a==='unreha'){sched.reha=sched.reha.filter(x=>x!==b.dataset.v);touchSched();return}
   if(a==='mv-open'){moveUI=true;document.getElementById('movebox').innerHTML=moveBox(S.w,S.d);moveWarn();return}
@@ -1242,9 +1262,10 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
   /* Trainingsstatus */
   const L=getLog(id);
   if(a==='ui-close'){sessUI=null;document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);return}
-  if(a==='s-start'){const other=runningId();if(other&&other!==id){sessUI='switch';document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);return}
-    startSession(L);sessUI=null;touch(id);renderMain();toast('Training gestartet');return}
-  if(a==='sw-finish'){const o=runningId();if(o){const oL=logs[o];finishSession(oL,lastSetAt(oL)||Date.now());touch(o)}startSession(L);sessUI=null;touch(id);renderMain();return}
+  if(a==='s-start'||a==='s-short'){wantShort=a==='s-short';const other=runningId();if(other&&other!==id){sessUI='switch';document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);return}
+    beginSession(L);toast(L.short?'Kurzversion gestartet':'Training gestartet');return}
+  if(a==='s-full'){unShort(L);touch(id);renderMain();toast('Ganze Einheit');return}
+  if(a==='sw-finish'){const o=runningId();if(o){const oL=logs[o];finishSession(oL,lastSetAt(oL)||Date.now());touch(o)}beginSession(L);return}
   if(a==='s-finish'){sessUI='finish';document.getElementById('sessbox').innerHTML=sessBox(S.w,S.d);document.getElementById('sessbox').scrollIntoView({block:'start',behavior:'smooth'});return}
   if(a==='skip'){const E=exLog(L,b.dataset.b),v=b.dataset.v;
     if(E.skip&&E.skip.reason===v)delete E.skip;else E.skip={reason:v,open:(openEx(S.w,S.d,L).find(o=>o.b===b.dataset.b)||{n:0}).n};
@@ -1267,7 +1288,7 @@ main.addEventListener('click',async ev=>{const b=ev.target.closest('[data-act]')
   if(a==='s-abort-ok'){syncSkips(S.w,S.d,L);L.status='abgebrochen';L.finishedAt=Date.now();L.abortReason=(document.getElementById('abortwhy')||{}).value||'';if(L.startedAt)L.durS=Math.round((L.finishedAt-L.startedAt)/1000);sessUI=null;touch(id);renderMain();return}
   if(a==='s-reopen'){L.status='laeuft';L.startedAt=L.startedAt||Date.now();delete L.finishedAt;delete L.durS;delete L.abortReason;touch(id);renderMain();return}
   if(a==='view'){VIEW=VIEW==='runden'?'uebungen':'runden';try{localStorage.setItem(VKEY,VIEW)}catch(e){}const y=scrollY;renderMain();scrollTo(0,y);return}
-  if(a==='wod-start'){const D=DAYS[S.d],G=groupsOf(D).find(g=>g.g===b.dataset.g),c=D.clocks[G.g];
+  if(a==='wod-start'){const D=DAYS[S.d],G=groupsOf(S.d,L).find(g=>g.g===b.dataset.g),c=D.clocks[G.g];
     if(c.kind==='intervall')startTabata({work:c.work,rest:c.rest||0,rounds:c.rounds,sets:1,setRest:0,ex:G.ex.map(e=>e.n)},{id,g:G.g});
     else startWod(Object.assign({},c),{id,g:G.g},G.ex.map(e=>e.b+' '+e.n));return}
   if(a==='tb-start'){const e=DAYS[S.d].ex.find(x=>x.b===b.dataset.b);startTabata(Object.assign({},e.tabata),{id,b:e.b});return}
